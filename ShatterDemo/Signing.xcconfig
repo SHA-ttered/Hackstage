@@ -1,0 +1,9 @@
+// Shared default signing configuration.
+// To override with your own Apple ID without modifying project.pbxproj:
+//   cp LocalSigning.xcconfig.example LocalSigning.xcconfig
+// and set your own DEVELOPMENT_TEAM and SHATTER_BUNDLE_ID_PREFIX.
+
+DEVELOPMENT_TEAM = GHQCJH4C2L
+SHATTER_BUNDLE_ID_PREFIX = com.antonia.shatter
+
+#include? "LocalSigning.xcconfig"

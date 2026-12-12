@@ -1,0 +1,5 @@
+// Copy this file to LocalSigning.xcconfig (gitignored) and uncomment/fill in your values.
+// Find your Team ID in Xcode -> Settings -> Accounts -> Manage Certificates or Keychain Access.
+
+// DEVELOPMENT_TEAM = YOUR_TEAM_ID
+// SHATTER_BUNDLE_ID_PREFIX = com.yourname.shatter
