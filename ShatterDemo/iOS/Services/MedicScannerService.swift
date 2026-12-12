@@ -18,6 +18,7 @@ final class MedicScannerService: NSObject, MedicScanning {
     var onAttendeeToken: ((Data) -> Void)?
     var onObservations: (([ObservationRecord]) -> Void)?
     var onSignalLost: (() -> Void)?
+    var onOriginRSSI: ((Int) -> Void)?
 
     /// Find mode: with no advertisement from the followed beacon for this long, the radar is reset
     /// instead of staying on its last level (a locked phone advertises slowly, so not too short).
@@ -167,6 +168,7 @@ final class MedicScannerService: NSObject, MedicScanning {
         lastRSSI[id] = rssi
         names[id] = name
         let isOrigin = service == CBUUID(string: GATTProfile.sosOriginService)
+        if isOrigin { onOriginRSSI?(rssi) }
         if isFinding && isOrigin && Self.followsInFind(knownSOSID: originSOSIDs[id], target: findTarget) {
             radarFilter = radarFilter.adding(Double(rssi))
             onRSSI?(Double(rssi))

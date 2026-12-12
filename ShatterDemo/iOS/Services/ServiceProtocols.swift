@@ -18,6 +18,8 @@ protocol SOSBeaconing: AnyObject {
 @MainActor
 protocol StewardRelaying: AnyObject {
     var onRelay: ((SOSPacket) -> Void)? { get set }
+    /// Every attendee (origin) advert this steward hears, raw, for the RSSI test log.
+    var onOriginRSSI: ((Int) -> Void)? { get set }
     func start(zone: UInt8, name: String)
     /// Medic mode: advertises as a relay but does no scanning of its own; packets come in through `forward(_:)`.
     func startForwarding(zone: UInt8, name: String)
@@ -37,6 +39,8 @@ protocol MedicScanning: AnyObject {
     /// Find mode: the followed beacon hasn't been heard for a while (out of range), so the last
     /// RSSI no longer means anything.
     var onSignalLost: (() -> Void)? { get set }
+    /// Every attendee (origin) advert heard, raw, in any mode, for the RSSI test log.
+    var onOriginRSSI: ((Int) -> Void)? { get set }
     func start(relayOnly: Bool)
     /// Enters Find mode. With an `sosID`, only that SOS's beacon drives the radar and the token swap;
     /// nil follows any SOS beacon (the original behaviour).

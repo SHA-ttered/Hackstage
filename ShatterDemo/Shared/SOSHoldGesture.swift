@@ -10,7 +10,7 @@ struct SOSHoldGesture: ViewModifier {
     let onEvent: (SOSFlow.Event) -> Void
 
     @State private var driver = SOSHoldDriver()
-    private let ticker = Timer.publish(every: tickInterval, on: .main, in: .common).autoconnect()
+    @State private var ticker = Timer.publish(every: tickInterval, on: .main, in: .common).autoconnect()
 
     func body(content: Content) -> some View {
         content
@@ -41,6 +41,16 @@ struct SOSHoldGesture: ViewModifier {
     private func apply(_ result: (driver: SOSHoldDriver, events: [SOSFlow.Event])) {
         driver = result.driver
         result.events.forEach(onEvent)
+    }
+}
+
+extension Animation {
+    /// The red fill's growth over the whole hold, run by SwiftUI's render loop as ONE animation from
+    /// `.pressBegan` to cover scale. Don't drive the fill from `holdProgress`: the 20 Hz ticker is jittery and
+    /// re-animating every 50 ms (with an animation longer than the tick) made the growth visibly stutter.
+    /// Control points (1/3, 0) and (2/3, 1) make this cubic Bézier exactly smoothstep `p² (3 − 2p)`.
+    static var sosHoldFill: Animation {
+        .timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: SOSFlow.holdDuration)
     }
 }
 

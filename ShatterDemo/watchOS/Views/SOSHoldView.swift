@@ -238,26 +238,21 @@ struct SOSHoldView: View {
         return max(1, (cornerDistance / (diameter / 2)) * 1.08)
     }
 
-    /// Smoothstep expansion matching the iPhone Attendee SOS button.
+    /// Target scale per state. While holding it is already `cover`: the growth itself is the single
+    /// `.sosHoldFill` animation started on press (smoothstep over the 3 s hold), not per-tick progress.
     static func circleScale(for state: SOSState, cover: CGFloat) -> CGFloat {
         switch state {
-        case .idle:
+        case .idle, .active:
             return 1
-        case .holding(let progress):
-            let p = min(max(progress, 0), 1)
-            let eased = p * p * (3 - 2 * p)
-            return 1 + (cover - 1) * eased
-        case .countdown:
+        case .holding, .countdown:
             return cover
-        case .active:
-            return 1
         }
     }
 
     private var scaleAnimation: Animation {
         switch phase {
         case .idle: .spring(response: 0.45, dampingFraction: 0.88)
-        case .holding: .linear(duration: 0.08)
+        case .holding: .sosHoldFill
         case .countdown, .active: .easeOut(duration: 0.25)
         }
     }

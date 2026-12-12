@@ -32,6 +32,8 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var heardRecords: [HeardRecord] = []
     /// Walked RSSI-difference calibration for this room; nil = trilateration only.
     @Published private(set) var calibration: FingerprintCalibration?
+    /// RSSI test log (not published: see `RSSIRecorder`).
+    let rssiRecorder = RSSIRecorder()
 
     let beacon: SOSBeaconing
     let relay: StewardRelaying
@@ -101,6 +103,11 @@ final class AppCoordinator: ObservableObject {
         scanner.onRSSI = { [weak self] rssi in self?.updateProximity(rssi) }
         scanner.onAttendeeToken = { [weak self] token in self?.uwb.run(peerToken: token) }
         scanner.onObservations = { [weak self] records in records.forEach { self?.ingest($0) } }
+        scanner.onOriginRSSI = { [weak self] rssi in self?.rssiRecorder.add(receiver: "Medic", kind: .raw, rssi: rssi) }
+        relay.onOriginRSSI = { [weak self] rssi in
+            guard let self else { return }
+            rssiRecorder.add(receiver: rssiReceiverName, kind: .raw, rssi: rssi)
+        }
         uwb.onUpdate = { [weak self] reading in self?.uwbReading = reading }
         uwb.onCoaching = { [weak self] coaching in self?.uwbCoaching = coaching }
         // A stale UWB reading would keep the compass frozen on screen and hide the live radar.
@@ -138,6 +145,9 @@ final class AppCoordinator: ObservableObject {
     /// One listener's smoothed view of the SOS beacon (ESP32 node or steward phone). Stored per listener,
     /// then the SOS being located is re-solved and `location` republished.
     func ingest(_ record: ObservationRecord) {
+        if record.sampleCount > 0 {
+            rssiRecorder.add(receiver: Self.receiverName(for: record), kind: .smoothed, rssi: Int(record.rssi))
+        }
         if record.listenerKind == .drone { droneWaypoint = record.waypoint }
         let heard = HeardRecord(record: record, receivedAt: clock())
         let others = heardRecords.filter {
@@ -148,6 +158,19 @@ final class AppCoordinator: ObservableObject {
         }
         observationStore = observationStore.adding(record, receivedAt: clock())
         updateLocation()
+    }
+
+    /// This phone's name in RSSI test logs: "Medic", or "Steward-<zone>" (matching what the Medic logs for it).
+    var rssiReceiverName: String {
+        role == .steward ? "Steward-\(zoneID)" : "Medic"
+    }
+
+    private static func receiverName(for record: ObservationRecord) -> String {
+        switch record.listenerKind {
+        case .anchor: "A\(record.listenerID)"
+        case .steward: "Steward-\(record.listenerID)"
+        case .drone: "D\(record.listenerID)"
+        }
     }
 
     /// Attendee / Steward zone for the simulated floorplan.
@@ -322,7 +345,9 @@ final class AppCoordinator: ObservableObject {
 
     private func updateProximity(_ rssi: Double) {
         rssiFilter = rssiFilter.adding(rssi)
-        proximity = ProximityLevel.level(forRSSI: rssiFilter.value, previous: proximity)
+        let level = ProximityLevel.level(forRSSI: rssiFilter.value, previous: proximity)
+        // Called for every attendee advert; re-publishing the same level re-rendered the screen constantly.
+        if level != proximity { proximity = level }
     }
 
     /// The SOS to locate: the one being found, else the only active one; nil when that is ambiguous or none.
@@ -350,14 +375,20 @@ final class AppCoordinator: ObservableObject {
         } else if locationSmoother.current?.sosID != target {
             locationSmoother = LocationSmoother()
         }
-        location = LocationSnapshot(
+        let snapshot = LocationSnapshot(
             sosID: target, estimate: observations.isEmpty ? nil : locationSmoother.current,
             observations: observations, droneWaypoint: droneWaypoint
         )
+        // Publishing an unchanged value still re-renders every view watching the coordinator.
+        if snapshot != location { location = snapshot }
     }
 
-    /// Fingerprint when this room is calibrated and its anchors hear the SOS; trilateration otherwise.
+    /// Right next to a listener if one hears it very strongly; else fingerprint when this room is calibrated
+    /// and its anchors hear the SOS; trilateration otherwise.
     private func locate(_ sosID: UInt32, observations: [RangeObservation], now: Date) -> LocationEstimate? {
+        if let close = ProximityLocator.estimate(sosID: sosID, observations: observations, geometry: venue.geometry, now: now) {
+            return close
+        }
         let fingerprint = calibration.flatMap {
             FingerprintLocator.estimate(sosID: sosID, observations: observations, calibration: $0, geometry: venue.geometry, now: now)
         }

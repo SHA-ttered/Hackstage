@@ -8,6 +8,7 @@ struct RootView: View {
     @ObservedObject var engine: ShowTimelineEngine
     @ObservedObject var bridge: PresentationBridgeService
     @State private var showingShowControls = false
+    @State private var showingRSSITest = false
     @State private var deckURL = PresentationBridgeService.defaultURL
     @State private var sosButtonFrame: CGRect = .zero
 
@@ -35,6 +36,12 @@ struct RootView: View {
                     onMedicNearbyTapped: coordinator.attendeeOpenedFromNotification
                 )
             }
+        }
+        .sheet(isPresented: $showingRSSITest) {
+            RSSITestView(
+                recorder: coordinator.rssiRecorder, receiverName: coordinator.rssiReceiverName,
+                runsPlan: coordinator.role == .medic
+            )
         }
         .sheet(isPresented: $showingShowControls) {
             ShowControlsSheet(engine: engine, bridge: bridge, deckURL: $deckURL)
@@ -98,6 +105,11 @@ struct RootView: View {
             if role == .attendee {
                 Button { showingShowControls = true } label: {
                     Label("Show controls", systemImage: "music.note.list")
+                }
+            }
+            if role != .attendee {
+                Button { showingRSSITest = true } label: {
+                    Label("RSSI test", systemImage: "antenna.radiowaves.left.and.right")
                 }
             }
             Divider()

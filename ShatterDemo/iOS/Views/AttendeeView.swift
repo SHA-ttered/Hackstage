@@ -186,6 +186,7 @@ struct PhoneSOSButton: View {
 final class SOSHaptics {
     static let beaconPulseInterval: TimeInterval = 1.5
 
+    private let hapticQueue = DispatchQueue(label: "com.shatter.demo.haptics", qos: .userInteractive)
     private var engine: CHHapticEngine?
     private let fallback = UIImpactFeedbackGenerator(style: .heavy)
     private var beaconPulse: Task<Void, Never>?
@@ -196,7 +197,7 @@ final class SOSHaptics {
         case .idle:
             return
         case .hold(let step):
-            if case .idle = old { prepare() }
+            if case .idle = old { fallback.prepare() }
             // Short buzzes rising in a straight line, from 35% to 60%: always below the countdown's first second,
             // so the step into the countdown is clearly felt.
             let strength = Float(min(max(step, 0), 10)) / 10
@@ -227,25 +228,16 @@ final class SOSHaptics {
         beaconPulse = nil
     }
 
-    private func prepare() {
-        fallback.prepare()
-        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+    private func ensureEngine() -> CHHapticEngine? {
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return nil }
         if engine == nil {
-            let engine = try? CHHapticEngine()
-            engine?.playsHapticsOnly = true
-            engine?.isAutoShutdownEnabled = true
-            engine?.resetHandler = { [weak engine] in try? engine?.start() }
-            self.engine = engine
+            let newEngine = try? CHHapticEngine()
+            newEngine?.playsHapticsOnly = true
+            newEngine?.isAutoShutdownEnabled = true
+            newEngine?.resetHandler = { [weak newEngine] in try? newEngine?.start() }
+            engine = newEngine
         }
-        try? engine?.start()
-    }
-
-    private func tap(intensity: Float, sharpness: Float) {
-        let event = CHHapticEvent(eventType: .hapticTransient, parameters: [
-            CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
-            CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness),
-        ], relativeTime: 0)
-        if !playPattern([event]) { fallback.impactOccurred(intensity: CGFloat(intensity)) }
+        return engine
     }
 
     /// One continuous buzz per (start, duration) pair, in seconds.
@@ -256,20 +248,19 @@ final class SOSHaptics {
                 CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness),
             ], relativeTime: start, duration: duration)
         }
-        if !playPattern(events) { fallback.impactOccurred(intensity: CGFloat(intensity)) }
-    }
-
-    /// Plays on the haptic engine, starting it if needed. False if there is no engine or it failed.
-    private func playPattern(_ events: [CHHapticEvent]) -> Bool {
-        if engine == nil { prepare() }
-        guard let engine else { return false }
-        do {
-            try engine.start()
-            let player = try engine.makePlayer(with: CHHapticPattern(events: events, parameters: []))
-            try player.start(atTime: CHHapticTimeImmediate)
-            return true
-        } catch {
-            return false
+        guard let engine = ensureEngine() else {
+            fallback.impactOccurred(intensity: CGFloat(intensity))
+            return
+        }
+        let fallback = self.fallback
+        hapticQueue.async {
+            do {
+                try engine.start()
+                let player = try engine.makePlayer(with: CHHapticPattern(events: events, parameters: []))
+                try player.start(atTime: CHHapticTimeImmediate)
+            } catch {
+                Task { @MainActor in fallback.impactOccurred(intensity: CGFloat(intensity)) }
+            }
         }
     }
 }
@@ -340,16 +331,16 @@ struct SOSScreenOverlay: View {
         GeometryReader { geo in
             let origin = geo.frame(in: .global).origin
             let center = CGPoint(x: buttonFrame.midX - origin.x, y: buttonFrame.midY - origin.y)
-            let scale = circleScale(cover: coverScale(center: center, size: geo.size))
+            let cover = coverScale(center: center, size: geo.size)
             ZStack {
-                Circle()
-                    .fill(PhoneSOSButton.red)
-                    .frame(width: PhoneSOSButton.diameter, height: PhoneSOSButton.diameter)
-                    .scaleEffect(scale)
-                    .position(center)
-                    .animation(scaleAnimation, value: scale)
-                    .opacity(phase == .idle || buttonFrame == .zero ? 0 : 1)
-                    .animation(phase == .idle ? .easeOut(duration: 0.2).delay(0.4) : nil, value: phase == .idle)
+                SOSFillCircle(
+                    isExpanded: phase != .idle,
+                    isHolding: phase == .holding,
+                    isVisible: phase != .idle && buttonFrame != .zero,
+                    center: center,
+                    cover: cover
+                )
+                .equatable()
                 if phase == .active {
                     BeaconPulse(reduceMotion: reduceMotion)
                         .transition(.opacity)
@@ -364,27 +355,6 @@ struct SOSScreenOverlay: View {
         let corners = [CGPoint.zero, CGPoint(x: size.width, y: 0), CGPoint(x: 0, y: size.height), CGPoint(x: size.width, y: size.height)]
         let farthest = corners.map { hypot($0.x - center.x, $0.y - center.y) }.max() ?? 0
         return max(1, farthest / (PhoneSOSButton.diameter / 2) * 1.04)
-    }
-
-    private func circleScale(cover: CGFloat) -> CGFloat {
-        switch state {
-        case .idle:
-            return 1
-        case .holding(let progress):
-            let p = min(max(progress, 0), 1)
-            let eased = p * p * (3 - 2 * p)   // gentle at both ends, steady in the middle
-            return 1 + (cover - 1) * eased
-        case .countdown, .active:
-            return cover
-        }
-    }
-
-    private var scaleAnimation: Animation {
-        switch phase {
-        case .idle: .spring(response: 0.55, dampingFraction: 0.9)
-        case .holding: .linear(duration: 0.08)
-        case .countdown, .active: .easeOut(duration: 0.3)
-        }
     }
 
     // MARK: Text and buttons
@@ -490,6 +460,96 @@ struct SOSScreenOverlay: View {
         .padding(.horizontal, 28)
         .padding(.bottom, 24)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: medicIsNearby)
+    }
+}
+
+/// Core Animation (`CABasicAnimation` on `transform.scale`) red circle: runs in `renderd` at full
+/// 60/120 Hz completely isolated from SwiftUI's 20 Hz `holdProgress` re-renders.
+private struct SOSFillCircle: UIViewRepresentable, Equatable {
+    let isExpanded: Bool
+    let isHolding: Bool
+    let isVisible: Bool
+    let center: CGPoint
+    let cover: CGFloat
+
+    final class Coordinator {
+        var wasExpanded = false
+        var wasVisible = false
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .clear
+        container.isUserInteractionEnabled = false
+
+        let circle = UIView(frame: CGRect(x: 0, y: 0, width: PhoneSOSButton.diameter, height: PhoneSOSButton.diameter))
+        circle.backgroundColor = UIColor(red: 0xD9 / 255.0, green: 0x30 / 255.0, blue: 0x1F / 255.0, alpha: 1)
+        circle.layer.cornerRadius = PhoneSOSButton.diameter / 2
+        circle.layer.allowsEdgeAntialiasing = true
+        circle.alpha = 0
+        circle.tag = 1
+        container.addSubview(circle)
+        return container
+    }
+
+    func updateUIView(_ container: UIView, context: Context) {
+        guard let circle = container.viewWithTag(1) else { return }
+        let coord = context.coordinator
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        circle.center = center
+        CATransaction.commit()
+
+        if isExpanded != coord.wasExpanded {
+            let currentScale = (circle.layer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat)
+                ?? (coord.wasExpanded ? cover : 1)
+            let targetScale: CGFloat = isExpanded ? cover : 1
+
+            circle.layer.removeAnimation(forKey: "sosScale")
+            circle.layer.removeAnimation(forKey: "sosOpacity")
+
+            if isExpanded {
+                circle.layer.opacity = 1
+                let anim = CABasicAnimation(keyPath: "transform.scale")
+                anim.fromValue = currentScale
+                anim.toValue = targetScale
+                anim.duration = isHolding ? SOSFlow.holdDuration : 0.3
+                anim.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+                anim.timingFunction = isHolding
+                    ? CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1)
+                    : CAMediaTimingFunction(name: .easeOut)
+                circle.layer.transform = CATransform3DMakeScale(targetScale, targetScale, 1)
+                circle.layer.add(anim, forKey: "sosScale")
+            } else {
+                let spring = CASpringAnimation(keyPath: "transform.scale")
+                spring.fromValue = currentScale
+                spring.toValue = targetScale
+                spring.damping = 22
+                spring.stiffness = 140
+                spring.mass = 1
+                spring.duration = spring.settlingDuration
+                spring.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+                circle.layer.transform = CATransform3DIdentity
+                circle.layer.add(spring, forKey: "sosScale")
+
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 1
+                fade.toValue = 0
+                fade.beginTime = CACurrentMediaTime() + 0.4
+                fade.duration = 0.2
+                fade.fillMode = .backwards
+                circle.layer.opacity = 0
+                circle.layer.add(fade, forKey: "sosOpacity")
+            }
+            coord.wasExpanded = isExpanded
+            coord.wasVisible = isVisible
+        } else if !isExpanded && !isVisible && coord.wasVisible {
+            circle.layer.opacity = 0
+            coord.wasVisible = false
+        }
     }
 }
 

@@ -12,6 +12,7 @@ final class NodeListenerService: NSObject, NodeListening {
     private static let log = Logger(subsystem: "ShatterDemo", category: "NodeListener")
     private var central: CBCentralManager?
     private var wantsScan = false
+    private var throttle = RecordThrottle()
 
     func start() {
         wantsScan = true
@@ -47,7 +48,9 @@ final class NodeListenerService: NSObject, NodeListening {
             Self.log.debug("Ignored node manufacturer data (\(data.count) bytes)")
             return
         }
-        onRecord?(record)
+        let (next, passes) = throttle.passing(record, at: Date())
+        throttle = next
+        if passes { onRecord?(record) }
     }
 }
 

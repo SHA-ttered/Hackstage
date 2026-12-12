@@ -20,6 +20,7 @@ final class MockBeacon: SOSBeaconing {
 @MainActor
 final class MockRelay: StewardRelaying {
     var onRelay: ((SOSPacket) -> Void)?
+    var onOriginRSSI: ((Int) -> Void)?
     private(set) var starts: [(zone: UInt8, name: String)] = []
     private(set) var forwardingStarts: [(zone: UInt8, name: String)] = []
     private(set) var forwarded: [PacketReport] = []
@@ -38,6 +39,7 @@ final class MockScanner: MedicScanning {
     var onAttendeeToken: ((Data) -> Void)?
     var onObservations: (([ObservationRecord]) -> Void)?
     var onSignalLost: (() -> Void)?
+    var onOriginRSSI: ((Int) -> Void)?
     private(set) var starts: [Bool] = []          // relayOnly flag per start
     private(set) var findCount = 0
     private(set) var findTargets: [UInt32?] = []  // sosID per startFind
@@ -62,6 +64,7 @@ final class ReplayScanner: MedicScanning {
     var onAttendeeToken: ((Data) -> Void)?
     var onObservations: (([ObservationRecord]) -> Void)?
     var onSignalLost: (() -> Void)?
+    var onOriginRSSI: ((Int) -> Void)?
 
     func start(relayOnly: Bool) {
         onReport?(PacketReport(packet: MockRadioData.activePacket, via: .direct, rssi: -78, receivedAt: Date()))

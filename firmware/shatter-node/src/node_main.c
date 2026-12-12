@@ -35,7 +35,11 @@ static const char *led_name(shatter_led_mode_t mode) {
     return mode == SHATTER_LED_SOLID ? "solid" : (mode == SHATTER_LED_BLINK ? "blink" : "off");
 }
 
-static void on_sos(const uint8_t addr[6], int8_t rssi) { shatter_rssi_track_add(&s_track, addr, rssi, now_ms()); }
+/* Every heard SOS advert, raw, for receiver comparison (tools/rssi_log.py); ~10-30 lines a second. */
+static void on_sos(const uint8_t addr[6], int8_t rssi) {
+    ESP_LOGI(TAG, "raw %s id=%d rssi=%d", NODE_KIND == SHATTER_KIND_DRONE ? "drone" : "anchor", NODE_ID, rssi);
+    shatter_rssi_track_add(&s_track, addr, rssi, now_ms());
+}
 
 static shatter_record_t build_record(bool has_target, const shatter_rssi_snapshot_t *snap) {
     shatter_record_t record = {

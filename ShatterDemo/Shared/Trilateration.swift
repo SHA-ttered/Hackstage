@@ -31,6 +31,8 @@ enum EstimateMethod: Equatable, Sendable {
     case singleRange
     /// RSSI differences mapped through a walked `FingerprintCalibration`.
     case fingerprint
+    /// One fixed listener hears the SOS very strongly (`ProximityLocator`).
+    case nextTo
 }
 
 struct LocationEstimate: Equatable, Sendable {

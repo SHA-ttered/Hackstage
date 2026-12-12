@@ -27,6 +27,7 @@ final class StewardRelayService: NSObject, StewardRelaying {
     /// Steward mode only: this phone's smoothed view of the SOS beacon, served to the Medic as a listener
     /// record (`observationsCharacteristic`). The Medic relaying (`startForwarding`) is not a fixed post.
     private var originTrack = RSSITrack()
+    var onOriginRSSI: ((Int) -> Void)?
     private var servesObservations = false
     private let logger = Logger(subsystem: "com.shatter.demo", category: "StewardRelay")
 
@@ -130,6 +131,7 @@ final class StewardRelayService: NSObject, StewardRelaying {
         lastRSSI[id] = rssi
         if servesObservations, service == CBUUID(string: GATTProfile.sosOriginService) {
             originTrack = originTrack.adding(rssi, at: Date())
+            onOriginRSSI?(rssi)
         }
         guard isRunning, !reader.isConnecting(peripheral) else { return }
         if let last = lastRead[id], Date().timeIntervalSince(last) < Self.rereadInterval { return }

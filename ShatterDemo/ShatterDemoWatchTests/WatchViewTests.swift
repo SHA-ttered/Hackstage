@@ -110,7 +110,7 @@ struct WatchViewTests {
         expectRenders(SOSHoldView(state: .idle, medicIsNearby: false, showCancelledBanner: true, onEvent: { _ in }))
     }
 
-    @Test("SOSHoldView circle expands while holding, fills on countdown, and resets when active")
+    @Test("SOSHoldView circle targets cover from the press on (one animated growth), and resets when active")
     func sosCircleExpansion() {
         let watchSize = CGSize(width: 198, height: 242)
         let diameter = SOSHoldView.circleDiameter(for: watchSize)
@@ -119,8 +119,9 @@ struct WatchViewTests {
         let cover = SOSHoldView.coverScale(diameter: diameter, size: watchSize)
         #expect(cover > 2)
         #expect(SOSHoldView.circleScale(for: .idle, cover: cover) == 1)
-        let half = SOSHoldView.circleScale(for: .holding(progress: 0.5), cover: cover)
-        #expect(half > 1 && half < cover)
+        // Progress must not change the target, or every 20 Hz tick would restart the animation (stutter).
+        #expect(SOSHoldView.circleScale(for: .holding(progress: 0), cover: cover) == cover)
+        #expect(SOSHoldView.circleScale(for: .holding(progress: 0.5), cover: cover) == cover)
         #expect(SOSHoldView.circleScale(for: .countdown(secondsLeft: 3), cover: cover) == cover)
         #expect(SOSHoldView.circleScale(for: .active(sosID: 1), cover: cover) == 1)
     }

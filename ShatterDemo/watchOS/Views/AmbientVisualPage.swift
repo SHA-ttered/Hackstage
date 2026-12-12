@@ -23,7 +23,7 @@ struct AmbientVisualPage: View {
                     .stroke(AngularGradient(colors: colors + [colors[0]], center: .center), lineWidth: Self.ringWidth)
                     .padding(Self.ringWidth)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in
                     visual(colors: colors, style: scene?.style, time: context.date.timeIntervalSinceReferenceDate)
                 }
                 .animation(.easeInOut(duration: 0.6), value: cue?.sceneID)

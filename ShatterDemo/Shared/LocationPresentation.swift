@@ -134,7 +134,8 @@ struct LocationPresentation: Equatable, Sendable {
         radiusFraction = halfSize.x / geometry.width
         radiusFractionY = halfSize.y / geometry.height
         accuracy = LocationAccuracy(radius: estimate.radius)
-        headline = "Within ~\(Int(estimate.radius.rounded())) m"
+        headline = Self.nextToName(estimate, venue: venue).map { "Right next to \($0)" }
+            ?? "Within ~\(Int(estimate.radius.rounded())) m"
         let age = now.timeIntervalSince(estimate.computedAt)
         isStale = age > Self.staleAfterSeconds
         let count = estimate.contributors.count
@@ -146,6 +147,13 @@ struct LocationPresentation: Equatable, Sendable {
             isStale ? "\(Int(age.rounded())) s ago" : nil,
         ]
         subtitle = parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The listener's spot name for a next-to fix ("Anchor 1", or the steward's zone, e.g. "Floor").
+    private static func nextToName(_ estimate: LocationEstimate, venue: VenueConfig) -> String? {
+        guard estimate.method == .nextTo, let listener = estimate.contributors.first else { return nil }
+        let spots = listener.kind == .steward ? venue.stewardSpots : venue.anchors
+        return spots.first { $0.id == listener.id }?.name ?? "\(listener.kind) \(listener.id)"
     }
 
     /// False when the estimate's front-to-back spread covers half the room or more (no y axis heard),
