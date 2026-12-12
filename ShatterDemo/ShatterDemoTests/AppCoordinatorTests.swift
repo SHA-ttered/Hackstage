@@ -24,6 +24,7 @@ struct CoordinatorFixture {
     let uwb = MockUWB()
     let watch = MockWatchSync()
     let notifier = MockNotifier()
+    let nodes = MockNodeListener()
     let clock = FakeClock()
     let appState = FakeAppState()
     let defaults: UserDefaults
@@ -38,7 +39,7 @@ struct CoordinatorFixture {
         let appState = self.appState
         coordinator = AppCoordinator(
             beacon: beacon, relay: relay, scanner: scanner, uwb: uwb, watch: watch, notifier: notifier,
-            defaults: defaults, idGenerator: { CoordinatorFixture.sosID }, clock: { clock.now },
+            nodes: nodes, venue: .hackathonHalf, defaults: defaults, idGenerator: { CoordinatorFixture.sosID }, clock: { clock.now },
             isAppActive: { appState.isActive }
         )
     }

@@ -11,24 +11,37 @@ struct AppServices {
     let uwb: UWBFinding
     let watch: WatchSyncing
     let notifier: LocalNotifying
+    let nodes: NodeListening
 
     static func make() -> AppServices {
         #if targetEnvironment(simulator)
         AppServices(
-            beacon: MockBeacon(), relay: MockRelay(), scanner: MockScanner(),
-            uwb: MockUWB(), watch: MockWatchSync(), notifier: MockNotifier()
+            beacon: MockBeacon(), relay: MockRelay(), scanner: ReplayScanner(),
+            uwb: MockUWB(), watch: MockWatchSync(), notifier: MockNotifier(),
+            nodes: ReplayNodeListener()
         )
         #else
         AppServices(
             beacon: SOSBeaconService(), relay: StewardRelayService(), scanner: MedicScannerService(),
-            uwb: UWBFinderService(), watch: WatchSyncService(), notifier: LocalNotificationService()
+            uwb: UWBFinderService(), watch: WatchSyncService(), notifier: LocalNotificationService(),
+            nodes: NodeListenerService()
         )
+        #endif
+    }
+
+    /// The hall walk on a device; none in the Simulator, whose replayed records follow the path-loss model.
+    private static var calibration: FingerprintCalibration? {
+        #if targetEnvironment(simulator)
+        nil
+        #else
+        .hall
         #endif
     }
 
     func makeCoordinator() -> AppCoordinator {
         AppCoordinator(
             beacon: beacon, relay: relay, scanner: scanner, uwb: uwb, watch: watch, notifier: notifier,
+            nodes: nodes, calibration: Self.calibration,
             isAppActive: { UIApplication.shared.applicationState == .active }
         )
     }

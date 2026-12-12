@@ -16,6 +16,7 @@ final class MedicScannerService: NSObject, MedicScanning {
     var onReport: ((PacketReport) -> Void)?
     var onRSSI: ((Double) -> Void)?
     var onAttendeeToken: ((Data) -> Void)?
+    var onObservations: (([ObservationRecord]) -> Void)?
 
     private let reader = BLEPacketReader()
     private var relayOnly = true
@@ -98,6 +99,18 @@ final class MedicScannerService: NSObject, MedicScanning {
         return PacketReport(packet: packet, via: path, rssi: rssi, receivedAt: date)
     }
 
+    /// What to read from an advertiser: relays (steward posts) also serve their own listener record.
+    static func readCharacteristics(for service: CBUUID) -> [CBUUID] {
+        let packet = CBUUID(string: GATTProfile.packetCharacteristic)
+        guard service == CBUUID(string: GATTProfile.sosRelayService) else { return [packet] }
+        return [packet, CBUUID(string: GATTProfile.observationsCharacteristic)]
+    }
+
+    /// A steward's `ObservationList`, or nil when it does not decode.
+    static func records(fromObservations data: Data) -> [ObservationRecord]? {
+        try? ObservationList.decode(data).records
+    }
+
     /// Whether an origin advertiser drives the radar and token swap in Find mode: always when no SOS is
     /// targeted, otherwise only once its packet showed the targeted `sosID`.
     static func followsInFind(knownSOSID: UInt32?, target: UInt32?) -> Bool {
@@ -156,12 +169,16 @@ final class MedicScannerService: NSObject, MedicScanning {
         lastRead[id] = Date()
         reader.connect(peripheral, plan: BLEReadPlan(
             service: service,
-            readCharacteristics: [CBUUID(string: GATTProfile.packetCharacteristic)],
+            readCharacteristics: Self.readCharacteristics(for: service),
             write: nil
         ))
     }
 
     private func read(_ value: Data, characteristic: CBUUID, from peripheral: CBPeripheral, service: CBUUID) {
+        if characteristic == CBUUID(string: GATTProfile.observationsCharacteristic) {
+            if let records = Self.records(fromObservations: value) { onObservations?(records) }
+            return
+        }
         if characteristic == CBUUID(string: GATTProfile.niTokenCharacteristic) {
             // Start UWB once per Find; a retry that reads the token again must not restart ranging.
             guard !attendeeTokenDelivered, !value.isEmpty else { return }

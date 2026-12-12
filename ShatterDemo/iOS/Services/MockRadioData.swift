@@ -36,6 +36,7 @@ final class MockScanner: MedicScanning {
     var onReport: ((PacketReport) -> Void)?
     var onRSSI: ((Double) -> Void)?
     var onAttendeeToken: ((Data) -> Void)?
+    var onObservations: (([ObservationRecord]) -> Void)?
     private(set) var starts: [Bool] = []          // relayOnly flag per start
     private(set) var findCount = 0
     private(set) var findTargets: [UInt32?] = []  // sosID per startFind
@@ -49,6 +50,67 @@ final class MockScanner: MedicScanning {
     }
     func sendMedicToken(_ token: Data) { medicTokens.append(token) }
     func stop() { stopCount += 1 }
+}
+
+/// Simulator scanner: reports the sample SOS (heard directly) as soon as it starts, so the Medic screen,
+/// the location map (fed by `ReplayNodeListener`) and Find can be tried without Bluetooth.
+@MainActor
+final class ReplayScanner: MedicScanning {
+    var onReport: ((PacketReport) -> Void)?
+    var onRSSI: ((Double) -> Void)?
+    var onAttendeeToken: ((Data) -> Void)?
+    var onObservations: (([ObservationRecord]) -> Void)?
+
+    func start(relayOnly: Bool) {
+        onReport?(PacketReport(packet: MockRadioData.activePacket, via: .direct, rssi: -78, receivedAt: Date()))
+    }
+
+    func startFind(sosID: UInt32?) {}
+    func sendMedicToken(_ token: Data) {}
+    func stop() {}
+}
+
+/// Records node listener starts and stops; tests push records through `onRecord`.
+@MainActor
+final class MockNodeListener: NodeListening {
+    var onRecord: ((ObservationRecord) -> Void)?
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+
+    func start() { startCount += 1 }
+    func stop() { stopCount += 1 }
+}
+
+/// Plays `DemoReplay` while started: the Simulator's stand-in for the ESP32 nodes, and the demo backup.
+@MainActor
+final class ReplayNodeListener: NodeListening {
+    static let defaultVictim = Point2D(x: 9.6, y: 7.8)
+
+    var onRecord: ((ObservationRecord) -> Void)?
+    private let replay: DemoReplay
+    private var timer: Timer?
+    private var startedAt = Date()
+
+    init(replay: DemoReplay = DemoReplay(venue: .active, victim: ReplayNodeListener.defaultVictim)) {
+        self.replay = replay
+    }
+
+    func start() {
+        stop()
+        startedAt = Date()
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / DemoReplay.ticksPerSecond, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func tick() {
+        replay.records(at: Date().timeIntervalSince(startedAt)).forEach { onRecord?($0) }
+    }
 }
 
 @MainActor
@@ -119,7 +181,7 @@ enum MockRadioData {
         AppCoordinator(
             beacon: MockBeacon(), relay: MockRelay(), scanner: MockScanner(),
             uwb: MockUWB(), watch: MockWatchSync(), notifier: MockNotifier(),
-            defaults: defaults
+            nodes: MockNodeListener(), defaults: defaults
         )
     }
 }

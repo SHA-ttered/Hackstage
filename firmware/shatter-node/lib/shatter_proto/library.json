@@ -1,0 +1,6 @@
+{
+  "name": "shatter_proto",
+  "version": "0.1.0",
+  "description": "Pure C Shatter protocol helpers (no ESP-IDF dependencies)",
+  "build": { "srcDir": "src", "includeDir": "include" }
+}

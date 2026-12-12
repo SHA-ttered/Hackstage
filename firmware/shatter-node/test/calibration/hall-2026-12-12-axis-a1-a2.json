@@ -1,0 +1,11 @@
+{
+  "description": "Hall, half area. Attendee walks the line A1 -> A2 (anchors ~10 m apart, head height, mounted alike, 5 s stale firmware). Stood still 10 s per stop, side-on, phone at chest, SOS active. Values read by eye from the Medic Listeners panel (typical value).",
+  "date": "2026-12-12",
+  "stops": [
+    {"fraction": 0.00, "a1": -60, "a2": -74},
+    {"fraction": 0.25, "a1": -68, "a2": -72},
+    {"fraction": 0.50, "a1": -73, "a2": -70},
+    {"fraction": 0.75, "a1": -75, "a2": -68},
+    {"fraction": 1.00, "a1": -76, "a2": -65}
+  ]
+}

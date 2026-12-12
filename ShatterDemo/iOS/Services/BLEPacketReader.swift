@@ -138,6 +138,10 @@ final class BLEPacketReader: NSObject {
     fileprivate func didDiscoverCharacteristics(_ peripheral: CBPeripheral, service: CBService) {
         guard let plan = plans[peripheral.identifier] else { return }
         let characteristics = service.characteristics ?? []
+        // A planned read this peripheral does not offer (an older steward app) must not hold the session open.
+        pendingReads[peripheral.identifier] = Self.remainingReads(
+            wanted: pendingReads[peripheral.identifier] ?? [], discovered: Set(characteristics.map(\.uuid))
+        )
         for characteristic in characteristics where plan.readCharacteristics.contains(characteristic.uuid) {
             peripheral.readValue(for: characteristic)
         }
@@ -150,6 +154,11 @@ final class BLEPacketReader: NSObject {
             }
         }
         finishIfComplete(peripheral)
+    }
+
+    /// The planned reads the peripheral can actually answer.
+    nonisolated static func remainingReads(wanted: Set<CBUUID>, discovered: Set<CBUUID>) -> Set<CBUUID> {
+        wanted.intersection(discovered)
     }
 
     fileprivate func didRead(_ peripheral: CBPeripheral, characteristic: CBCharacteristic) {

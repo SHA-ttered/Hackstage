@@ -26,6 +26,12 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var savedSongIDs: [Int] = []
     @Published private(set) var lastPollVote: (pollID: Int, option: Int)?
     @Published private(set) var zoneID: UInt8 = 2
+    /// Medic map: where the SOS being located is, from ESP32 nodes and steward phones (nil = nothing to locate).
+    @Published private(set) var location: LocationSnapshot?
+    /// Newest record per listener (drone waypoints share one), for the Medic's Listeners panel.
+    @Published private(set) var heardRecords: [HeardRecord] = []
+    /// Walked RSSI-difference calibration for this room; nil = trilateration only.
+    @Published private(set) var calibration: FingerprintCalibration?
 
     let beacon: SOSBeaconing
     let relay: StewardRelaying
@@ -33,6 +39,8 @@ final class AppCoordinator: ObservableObject {
     let uwb: UWBFinding
     let watch: WatchSyncing
     let notifier: LocalNotifying
+    let nodes: NodeListening
+    let venue: VenueConfig
 
     private let defaults: UserDefaults
     private let idGenerator: () -> UInt32
@@ -45,6 +53,9 @@ final class AppCoordinator: ObservableObject {
     private var activePacket: SOSPacket?
     private var medicToken: Data?
     private var rssiFilter = RSSIFilter()
+    private var observationStore = ObservationStore()
+    private var locationSmoother = LocationSmoother()
+    private var droneWaypoint: UInt8?
 
     init(
         beacon: SOSBeaconing,
@@ -53,6 +64,9 @@ final class AppCoordinator: ObservableObject {
         uwb: UWBFinding,
         watch: WatchSyncing,
         notifier: LocalNotifying,
+        nodes: NodeListening,
+        venue: VenueConfig = .active,
+        calibration: FingerprintCalibration? = nil,
         defaults: UserDefaults = .standard,
         idGenerator: @escaping () -> UInt32 = { UInt32.random(in: 1...UInt32.max) },
         clock: @escaping () -> Date = Date.init,
@@ -64,6 +78,9 @@ final class AppCoordinator: ObservableObject {
         self.uwb = uwb
         self.watch = watch
         self.notifier = notifier
+        self.nodes = nodes
+        self.venue = venue
+        self.calibration = calibration
         self.defaults = defaults
         self.idGenerator = idGenerator
         self.clock = clock
@@ -79,12 +96,15 @@ final class AppCoordinator: ObservableObject {
             guard let self else { return }
             incidents = RelayRules.merge(incidents, report)
             if role == .medic { relay.forward(report) }
+            updateLocation()
         }
         scanner.onRSSI = { [weak self] rssi in self?.updateProximity(rssi) }
         scanner.onAttendeeToken = { [weak self] token in self?.uwb.run(peerToken: token) }
+        scanner.onObservations = { [weak self] records in records.forEach { self?.ingest($0) } }
         uwb.onUpdate = { [weak self] reading in self?.uwbReading = reading }
         uwb.onCoaching = { [weak self] coaching in self?.uwbCoaching = coaching }
         watch.onMessage = { [weak self] message in self?.receive(message) }
+        nodes.onRecord = { [weak self] record in self?.ingest(record) }
     }
 
     /// Stops every radio, then starts the ones the role needs:
@@ -102,7 +122,23 @@ final class AppCoordinator: ObservableObject {
         case .medic:
             scanner.start(relayOnly: relayOnlyMode)
             relay.startForwarding(zone: zoneID, name: "Medic")
+            nodes.start()
         }
+    }
+
+    /// One listener's smoothed view of the SOS beacon (ESP32 node or steward phone). Stored per listener,
+    /// then the SOS being located is re-solved and `location` republished.
+    func ingest(_ record: ObservationRecord) {
+        if record.listenerKind == .drone { droneWaypoint = record.waypoint }
+        let heard = HeardRecord(record: record, receivedAt: clock())
+        let others = heardRecords.filter {
+            $0.record.listenerKind != record.listenerKind || $0.record.listenerID != record.listenerID
+        }
+        heardRecords = (others + [heard]).sorted {
+            ($0.record.listenerKind.rawValue, $0.record.listenerID) < ($1.record.listenerKind.rawValue, $1.record.listenerID)
+        }
+        observationStore = observationStore.adding(record, receivedAt: clock())
+        updateLocation()
     }
 
     /// Attendee / Steward zone for the simulated floorplan.
@@ -172,6 +208,7 @@ final class AppCoordinator: ObservableObject {
         isFinding = true
         findTarget = sosID
         rssiFilter = RSSIFilter()
+        updateLocation()
         scanner.startFind(sosID: sosID)
         if let token = uwb.localToken() {
             scanner.sendMedicToken(token)
@@ -184,6 +221,7 @@ final class AppCoordinator: ObservableObject {
         findTarget = nil
         uwb.stop()
         clearFindState()
+        updateLocation()
         guard role == .medic else { return }
         scanner.stop()
         scanner.start(relayOnly: relayOnlyMode)
@@ -278,6 +316,46 @@ final class AppCoordinator: ObservableObject {
         proximity = ProximityLevel.level(forRSSI: rssiFilter.value, previous: proximity)
     }
 
+    /// The SOS to locate: the one being found, else the only active one; nil when that is ambiguous or none.
+    private var locationTarget: UInt32? {
+        let active = activeSOSIDs
+        if let findTarget, active.contains(findTarget) { return findTarget }
+        return active.count == 1 ? active.first : nil
+    }
+
+    private var activeSOSIDs: Set<UInt32> {
+        Set(incidents.filter { IncidentPresentation(incident: $0).isAlerting }.map(\.sosID))
+    }
+
+    private func updateLocation() {
+        let now = clock()
+        observationStore = observationStore.pruned(now: now)
+        guard let target = locationTarget else {
+            location = nil
+            locationSmoother = LocationSmoother()
+            return
+        }
+        let observations = observationStore.observations(for: target, activeSOSIDs: activeSOSIDs, venue: venue, now: now)
+        if let estimate = locate(target, observations: observations, now: now) {
+            locationSmoother = locationSmoother.updated(with: estimate)
+        } else if locationSmoother.current?.sosID != target {
+            locationSmoother = LocationSmoother()
+        }
+        location = LocationSnapshot(
+            sosID: target, estimate: observations.isEmpty ? nil : locationSmoother.current,
+            observations: observations, droneWaypoint: droneWaypoint
+        )
+    }
+
+    /// Fingerprint when this room is calibrated and its anchors hear the SOS; trilateration otherwise.
+    private func locate(_ sosID: UInt32, observations: [RangeObservation], now: Date) -> LocationEstimate? {
+        let fingerprint = calibration.flatMap {
+            FingerprintLocator.estimate(sosID: sosID, observations: observations, calibration: $0, geometry: venue.geometry, now: now)
+        }
+        return fingerprint
+            ?? Trilateration.estimate(sosID: sosID, observations: observations, geometry: venue.geometry, now: now)
+    }
+
     private func clearFindState() {
         uwbReading = nil
         uwbCoaching = nil
@@ -290,6 +368,7 @@ final class AppCoordinator: ObservableObject {
         relay.stop()
         scanner.stop()
         uwb.stop()
+        nodes.stop()
     }
 
     private func resetLocalState() {
@@ -308,5 +387,10 @@ final class AppCoordinator: ObservableObject {
         clearFindState()
         currentCue = nil
         lastPollVote = nil
+        observationStore = ObservationStore()
+        locationSmoother = LocationSmoother()
+        droneWaypoint = nil
+        location = nil
+        heardRecords = []
     }
 }

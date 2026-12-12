@@ -26,16 +26,24 @@ struct MedicView: View {
                 if !statusPills.isEmpty {
                     StatusPillRow(pills: statusPills)
                 }
+                if let location = coordinator.location {
+                    // Biggest thing on screen while locating; one line once UWB gives a live arrow.
+                    LocationMapCard(snapshot: location, venue: coordinator.venue, compact: coordinator.uwbReading != nil)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
                 finderCard
                 incidentSection("Zones with emergencies", incidents: alerting, emptyText: "No active SOS")
                 if !cancelled.isEmpty {
                     incidentSection("Cancelled", incidents: cancelled, emptyText: nil)
                 }
+                ListenersPanel(heard: coordinator.heardRecords, venue: coordinator.venue)
             }
             .padding(.horizontal)
             .padding(.top, statusPills.isEmpty ? 12 : 0)
             .padding(.bottom, 12)
             .animation(.spring(response: 0.5, dampingFraction: 0.9), value: coordinator.isFinding)
+            .animation(.spring(response: 0.5, dampingFraction: 0.9), value: coordinator.location?.sosID)
+            .animation(.spring(response: 0.5, dampingFraction: 0.9), value: coordinator.uwbReading != nil)
             .animation(.spring(response: 0.5, dampingFraction: 0.9), value: coordinator.incidents.map(\.id))
         }
         .fullScreenCover(isPresented: $showingFullFinder) {
@@ -227,6 +235,13 @@ struct FullScreenFinder: View {
             .padding(.top, 8)
             zoneChips
                 .padding(.top, 16)
+            if let location = coordinator.location, coordinator.uwbReading == nil {
+                // Until UWB takes over, the map shows which way to walk.
+                LocationMapCard(snapshot: location, venue: coordinator.venue)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .transition(.opacity)
+            }
             Spacer(minLength: 16)
             FinderReadout(proximity: coordinator.proximity, reading: coordinator.uwbReading, coaching: coordinator.uwbCoaching)
                 .padding(.horizontal, 24)
@@ -310,7 +325,7 @@ private struct CardPressStyle: ButtonStyle {
     }
 }
 
-/// Venue floorplan with one pin per incident. (No longer on the Medic screen; kept unchanged.)
+/// Venue floorplan with one pin per incident. (No longer on the Medic screen; `LocationMapView` replaced it.)
 struct FloorplanView: View {
     static let pinSize: CGFloat = 22
 
