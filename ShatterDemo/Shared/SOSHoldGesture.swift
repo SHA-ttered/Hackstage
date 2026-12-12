@@ -10,26 +10,32 @@ struct SOSHoldGesture: ViewModifier {
     let onEvent: (SOSFlow.Event) -> Void
 
     @State private var driver = SOSHoldDriver()
-    @State private var isPressed = false
     private let ticker = Timer.publish(every: tickInterval, on: .main, in: .common).autoconnect()
 
     func body(content: Content) -> some View {
         content
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard !isPressed else { return }
-                        isPressed = true
-                        apply(driver.pressBegan(state: state, now: Date()))
-                    }
-                    .onEnded { _ in
-                        isPressed = false
-                        apply(driver.pressEnded(state: state))
-                    }
-            )
+            // `onPressingChanged(false)` fires on finger lift AND when the system cancels the touch
+            // (e.g. watch paging stealing the swipe). DragGesture.onEnded misses cancellation, which left
+            // the press "held" and let the ticker run the ring to 100% after a single tap.
+            // The infinite duration means `perform` never fires; the 3 s hold is timed by `SOSHoldDriver`.
+            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity, perform: {}) { pressing in
+                if pressing {
+                    apply(driver.pressBegan(state: state, now: Date()))
+                } else {
+                    release()
+                }
+            }
             .onReceive(ticker) { now in
                 apply(driver.tick(state: state, now: now))
             }
+    }
+
+    /// Always cancels an in-flight hold, even if `state` hasn't re-rendered to `.holding` yet.
+    private func release() {
+        let hadPress = driver.pressStartedAt != nil
+        let result = driver.pressEnded(state: state)
+        apply(result)
+        if hadPress && result.events.isEmpty { onEvent(.pressReleased) }
     }
 
     private func apply(_ result: (driver: SOSHoldDriver, events: [SOSFlow.Event])) {

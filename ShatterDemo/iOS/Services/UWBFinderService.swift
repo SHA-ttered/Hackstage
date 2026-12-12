@@ -28,7 +28,12 @@ final class UWBFinderService: NSObject, UWBFinding {
     @discardableResult
     func run(peerToken: Data) -> Bool {
         guard isSupported, let token = Self.unarchiveToken(peerToken) else { return false }
-        activeSession().run(NINearbyPeerConfiguration(peerToken: token))
+        let config = NINearbyPeerConfiguration(peerToken: token)
+        // Direction on newer iPhones needs camera assistance (ARKit); needs NSCameraUsageDescription.
+        if NISession.deviceCapabilities.supportsCameraAssistance {
+            config.isCameraAssistanceEnabled = true
+        }
+        activeSession().run(config)
         return true
     }
 
@@ -62,7 +67,7 @@ extension UWBFinderService: NISessionDelegate {
     nonisolated func session(_ session: NISession, didUpdate nearbyObjects: [NINearbyObject]) {
         guard let object = nearbyObjects.first else { return }
         let direction = object.direction.map { Vector3(x: $0.x, y: $0.y, z: $0.z) }
-        let reading = UWBReading(distance: object.distance, direction: direction)
+        let reading = UWBReading(distance: object.distance, direction: direction, horizontalAngle: object.horizontalAngle)
         Task { @MainActor in self.onUpdate?(reading) }
     }
 
