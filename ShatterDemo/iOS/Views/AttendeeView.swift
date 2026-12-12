@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Attendee screen: the SOS button and the status banners.
 /// The full-screen hold / countdown / beacon is drawn by `SOSScreenOverlay` (added by `RootView`),
@@ -144,6 +145,7 @@ struct PhoneSOSButton: View {
     let onEvent: (SOSFlow.Event) -> Void
 
     @Environment(\.sosButtonFrameReporter) private var reportFrame
+    @State private var haptics = SOSHaptics()
 
     var body: some View {
         let presentation = SOSPresentation(state: state)
@@ -160,6 +162,7 @@ struct PhoneSOSButton: View {
         .frame(width: Self.diameter, height: Self.diameter)
         .contentShape(Circle())
         .sosHoldGesture(state: state, onEvent: onEvent)
+        .onChange(of: SOSHapticBeat(state: state)) { old, new in haptics.play(from: old, to: new) }
         .background {
             GeometryReader { geo in
                 Color.clear
@@ -171,6 +174,57 @@ struct PhoneSOSButton: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(presentation.title)
         .accessibilityHint(presentation.subtitle)
+    }
+}
+
+/// Buzz pattern, played with UIKit's feedback generators: ticks that get stronger while held, a firm buzz
+/// when the countdown starts and a tick each second, a strong double buzz when the SOS is sent.
+/// Nothing on release or cancel.
+@MainActor
+final class SOSHaptics {
+    private let light = UIImpactFeedbackGenerator(style: .light)
+    private let medium = UIImpactFeedbackGenerator(style: .medium)
+    private let heavy = UIImpactFeedbackGenerator(style: .heavy)
+    private let notification = UINotificationFeedbackGenerator()
+
+    func play(from old: SOSHapticBeat, to new: SOSHapticBeat) {
+        switch new {
+        case .idle:
+            return
+        case .hold(let step):
+            if case .idle = old { [light, medium, heavy].forEach { $0.prepare() }; notification.prepare() }
+            let generator = step < 4 ? light : step < 8 ? medium : heavy
+            generator.impactOccurred(intensity: min(1, 0.5 + CGFloat(step) * 0.05))
+            generator.prepare()
+        case .countdown:
+            if case .countdown = old {
+                medium.impactOccurred(intensity: 0.9)
+                medium.prepare()
+            } else {
+                heavy.impactOccurred(intensity: 1)
+                heavy.prepare()
+            }
+            notification.prepare()
+        case .active:
+            notification.notificationOccurred(.warning)
+        }
+    }
+}
+
+/// `SOSState` reduced to the moments that buzz: the hold in tenths, each countdown second, and sending.
+enum SOSHapticBeat: Equatable {
+    case idle
+    case hold(step: Int)
+    case countdown(secondsLeft: Int)
+    case active
+
+    init(state: SOSState) {
+        switch state {
+        case .idle: self = .idle
+        case .holding(let progress): self = .hold(step: Int(min(max(progress, 0), 1) * 10))
+        case .countdown(let secondsLeft): self = .countdown(secondsLeft: secondsLeft)
+        case .active: self = .active
+        }
     }
 }
 
