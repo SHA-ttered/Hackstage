@@ -2,16 +2,23 @@ import SwiftUI
 
 @main
 struct ShatterDemoWatchApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var haptics: HapticService
     @StateObject private var manager: WatchConnectivityManager
+    @StateObject private var extendedSession = ExtendedSessionService()
     private let transport: WCWatchTransport
 
     init() {
         let transport = WCWatchTransport()
         let haptics = HapticService()
+        let mockEngine = ShowTimelineEngine(cues: ShowPackData.mockConcertCues, loops: true)
         self.transport = transport
         _haptics = StateObject(wrappedValue: haptics)
-        _manager = StateObject(wrappedValue: WatchConnectivityManager(transport: transport, haptics: haptics))
+        _manager = StateObject(wrappedValue: WatchConnectivityManager(
+            transport: transport,
+            haptics: haptics,
+            mockEngine: mockEngine
+        ))
     }
 
     var body: some Scene {
@@ -23,6 +30,13 @@ struct ShatterDemoWatchApp: App {
             .onAppear {
                 transport.activate()
                 haptics.requestAuthorization()
+                extendedSession.startIfNeeded()
+                manager.startMockConcertIfNeeded()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    extendedSession.startIfNeeded()
+                }
             }
         }
     }

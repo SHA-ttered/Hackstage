@@ -113,12 +113,15 @@ struct WatchConnectivityManagerTests {
         #expect(f.haptics.played == [.drop])
     }
 
-    @Test("a cue with a pollID opens the active poll")
+    @Test("a cue with a pollID opens the active poll and a later cue without pollID ends it")
     func showPollCue() {
         let f = WatchFixture()
         f.manager.receive(.showCue(pollCue))
         #expect(f.manager.activePoll == ShowPackData.polls.first)
         #expect(f.manager.activePoll?.id == 1)
+
+        f.manager.receive(.showCue(plainCue))
+        #expect(f.manager.activePoll == nil)
     }
 
     @Test("sosStateSync with an ID mirrors an active SOS without echoing")
@@ -220,5 +223,29 @@ struct WatchConnectivityManagerTests {
         f.manager.vote(option: 0)
         #expect(f.transport.sent.isEmpty)
         #expect(f.haptics.played.isEmpty)
+    }
+
+    // MARK: mock concert fallback
+
+    @Test("mock concert starts locally and yields immediately to a live iPhone cue")
+    func mockConcertYieldsToLiveCue() {
+        let transport = MockWatchTransport()
+        let haptics = MockHaptics()
+        let engine = ShowTimelineEngine(cues: ShowPackData.mockConcertCues, loops: true, autoTick: false)
+        let manager = WatchConnectivityManager(transport: transport, haptics: haptics, mockEngine: engine)
+
+        manager.startMockConcertIfNeeded()
+        #expect(manager.isMockConcertRunning)
+        #expect(manager.currentCue == ShowPackData.mockConcertCues.first)
+
+        // Live cue from iPhone stops the mock engine and takes over.
+        manager.receive(.showCue(dropCue))
+        #expect(manager.isMockConcertRunning == false)
+        #expect(engine.isPlaying == false)
+        #expect(manager.currentCue == dropCue)
+
+        // Calling startMockConcertIfNeeded again after a live cue does not restart mock playback.
+        manager.startMockConcertIfNeeded()
+        #expect(manager.isMockConcertRunning == false)
     }
 }

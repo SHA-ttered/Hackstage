@@ -25,6 +25,25 @@ struct Song: Codable, Equatable, Identifiable, Sendable {
     let id: Int
     let title: String
     let artist: String
+    let artworkImageName: String?
+    let artworkColors: [String]
+    let artworkSymbol: String
+
+    init(
+        id: Int,
+        title: String,
+        artist: String,
+        artworkImageName: String? = nil,
+        artworkColors: [String] = ["#3B82F6", "#1E3A8A"],
+        artworkSymbol: String = "music.note"
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.artworkImageName = artworkImageName
+        self.artworkColors = artworkColors
+        self.artworkSymbol = artworkSymbol
+    }
 }
 
 struct ShowScene: Codable, Equatable, Identifiable, Sendable {

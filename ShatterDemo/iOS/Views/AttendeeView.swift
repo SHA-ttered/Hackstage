@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreHaptics
 
 /// Attendee screen: the SOS button and the status banners.
 /// The full-screen hold / countdown / beacon is drawn by `SOSScreenOverlay` (added by `RootView`),
@@ -177,36 +178,98 @@ struct PhoneSOSButton: View {
     }
 }
 
-/// Buzz pattern, played with UIKit's feedback generators: ticks that get stronger while held, a firm buzz
-/// when the countdown starts and a tick each second, a strong double buzz when the SOS is sent.
-/// Nothing on release or cancel.
+/// Buzz pattern, played with Core Haptics: short buzzes rising linearly while held, then a clearly stronger
+/// buzz each countdown second, rising from 5 to 1, then a strong buzz repeating every 1.5 s for as long as the
+/// beacon is on (stops on I'm OK / cancel / reset). Nothing on release or cancel. Core Haptics plays even when Settings > System Haptics is off (UIKit's feedback generators
+/// don't); the UIKit generators are only a fallback if the haptic engine can't start.
 @MainActor
 final class SOSHaptics {
-    private let light = UIImpactFeedbackGenerator(style: .light)
-    private let medium = UIImpactFeedbackGenerator(style: .medium)
-    private let heavy = UIImpactFeedbackGenerator(style: .heavy)
-    private let notification = UINotificationFeedbackGenerator()
+    static let beaconPulseInterval: TimeInterval = 1.5
+
+    private var engine: CHHapticEngine?
+    private let fallback = UIImpactFeedbackGenerator(style: .heavy)
+    private var beaconPulse: Task<Void, Never>?
 
     func play(from old: SOSHapticBeat, to new: SOSHapticBeat) {
+        if new != .active { stopBeaconPulse() }
         switch new {
         case .idle:
             return
         case .hold(let step):
-            if case .idle = old { [light, medium, heavy].forEach { $0.prepare() }; notification.prepare() }
-            let generator = step < 4 ? light : step < 8 ? medium : heavy
-            generator.impactOccurred(intensity: min(1, 0.5 + CGFloat(step) * 0.05))
-            generator.prepare()
-        case .countdown:
-            if case .countdown = old {
-                medium.impactOccurred(intensity: 0.9)
-                medium.prepare()
-            } else {
-                heavy.impactOccurred(intensity: 1)
-                heavy.prepare()
-            }
-            notification.prepare()
+            if case .idle = old { prepare() }
+            // Short buzzes rising in a straight line, from 35% to 60%: always below the countdown's first second,
+            // so the step into the countdown is clearly felt.
+            let strength = Float(min(max(step, 0), 10)) / 10
+            buzz([(0, 0.05 + Double(strength) * 0.03)], intensity: 0.35 + strength * 0.25, sharpness: 0.4 + strength * 0.2)
+        case .countdown(let secondsLeft):
+            // A clear jump up from the hold: 5 → 80% … 1 → 100%, longer buzzes, a little longer each second.
+            let strength = Float(min(max(5 - secondsLeft, 0), 4)) / 4
+            buzz([(0, 0.2 + Double(strength) * 0.1)], intensity: 0.8 + strength * 0.2, sharpness: 0.7 + strength * 0.25)
         case .active:
-            notification.notificationOccurred(.warning)
+            startBeaconPulse()
+        }
+    }
+
+    /// Strong buzz now and every `beaconPulseInterval` until `stopBeaconPulse()`.
+    private func startBeaconPulse() {
+        guard beaconPulse == nil else { return }
+        beaconPulse = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.buzz([(0, 0.5)], intensity: 1, sharpness: 0.8)
+                try? await Task.sleep(for: .seconds(Self.beaconPulseInterval))
+            }
+        }
+    }
+
+    private func stopBeaconPulse() {
+        beaconPulse?.cancel()
+        beaconPulse = nil
+    }
+
+    private func prepare() {
+        fallback.prepare()
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+        if engine == nil {
+            let engine = try? CHHapticEngine()
+            engine?.playsHapticsOnly = true
+            engine?.isAutoShutdownEnabled = true
+            engine?.resetHandler = { [weak engine] in try? engine?.start() }
+            self.engine = engine
+        }
+        try? engine?.start()
+    }
+
+    private func tap(intensity: Float, sharpness: Float) {
+        let event = CHHapticEvent(eventType: .hapticTransient, parameters: [
+            CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
+            CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness),
+        ], relativeTime: 0)
+        if !playPattern([event]) { fallback.impactOccurred(intensity: CGFloat(intensity)) }
+    }
+
+    /// One continuous buzz per (start, duration) pair, in seconds.
+    private func buzz(_ pulses: [(TimeInterval, TimeInterval)], intensity: Float, sharpness: Float) {
+        let events = pulses.map { start, duration in
+            CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness),
+            ], relativeTime: start, duration: duration)
+        }
+        if !playPattern(events) { fallback.impactOccurred(intensity: CGFloat(intensity)) }
+    }
+
+    /// Plays on the haptic engine, starting it if needed. False if there is no engine or it failed.
+    private func playPattern(_ events: [CHHapticEvent]) -> Bool {
+        if engine == nil { prepare() }
+        guard let engine else { return false }
+        do {
+            try engine.start()
+            let player = try engine.makePlayer(with: CHHapticPattern(events: events, parameters: []))
+            try player.start(atTime: CHHapticTimeImmediate)
+            return true
+        } catch {
+            return false
         }
     }
 }

@@ -1,11 +1,12 @@
 import Foundation
 import Combine
 
-/// Runs the bundled Show Pack locally (Attendee → its own watch). It is the 1-tap backup for the HTML deck.
+/// Runs a Show Pack cue list locally (iOS Attendee 1-tap backup, or watchOS standalone mock concert).
 /// Time comes from an injected clock; `autoTick: false` lets tests drive `tick()` by hand.
 @MainActor
 final class ShowTimelineEngine: ObservableObject {
     static let tickInterval: TimeInterval = 0.1
+    nonisolated static let defaultLoopPadding: TimeInterval = 6.0
 
     @Published private(set) var isPlaying = false
     @Published private(set) var elapsed: TimeInterval = 0
@@ -14,18 +15,32 @@ final class ShowTimelineEngine: ObservableObject {
     var onCue: ((ShowCue) -> Void)?
 
     let cues: [ShowCue]
+    let loops: Bool
+    let loopPadding: TimeInterval
 
     private let autoTick: Bool
     private let now: () -> Date
     /// `elapsed` at `anchorDate`; while playing, elapsed = anchorElapsed + (now - anchorDate).
     private var anchorElapsed: TimeInterval = 0
     private var anchorDate: Date?
-    /// Index (in `cues`) of the last cue fired; nothing fires twice until `reset()`.
+    /// Index (in `cues`) of the last cue fired; nothing fires twice until `reset()` or loop wrap.
     private var lastFiredIndex = -1
     private var timer: Timer?
 
-    init(cues: [ShowCue] = ShowPackData.cues, autoTick: Bool = true, now: @escaping () -> Date = Date.init) {
+    private var loopDuration: TimeInterval {
+        max(0.1, (cues.last?.at ?? 0) + loopPadding)
+    }
+
+    init(
+        cues: [ShowCue] = ShowPackData.cues,
+        loops: Bool = false,
+        loopPadding: TimeInterval = ShowTimelineEngine.defaultLoopPadding,
+        autoTick: Bool = true,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.cues = cues.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+        self.loops = loops
+        self.loopPadding = max(0, loopPadding)
         self.autoTick = autoTick
         self.now = now
     }
@@ -52,20 +67,32 @@ final class ShowTimelineEngine: ObservableObject {
     func tick() {
         guard isPlaying, let anchorDate else { return }
         elapsed = anchorElapsed + max(0, now().timeIntervalSince(anchorDate))
-        while lastFiredIndex + 1 < cues.count, cues[lastFiredIndex + 1].at <= elapsed {
-            fire(index: lastFiredIndex + 1)
+        fireDueCues()
+
+        if loops, !cues.isEmpty, lastFiredIndex == cues.count - 1, elapsed >= loopDuration {
+            elapsed = elapsed.truncatingRemainder(dividingBy: loopDuration)
+            anchorElapsed = elapsed
+            self.anchorDate = now()
+            lastFiredIndex = -1
+            fireDueCues()
         }
     }
 
     /// Jumps to the next cue after `elapsed` and fires it (works paused or playing).
+    /// When `loops` is true, wraps back to the first cue after the last cue.
     func nextCue() {
-        jump(to: cues.indices.first { $0 > lastFiredIndex && cues[$0].at > elapsed }
-            ?? cues.indices.first { $0 > lastFiredIndex })
+        let nextIndex = cues.indices.first { $0 > lastFiredIndex && cues[$0].at > elapsed }
+            ?? cues.indices.first { $0 > lastFiredIndex }
+            ?? (loops ? cues.indices.first : nil)
+        jump(to: nextIndex)
     }
 
     /// Jumps to the next cue with `hapticDrop` and fires it.
+    /// When `loops` is true, wraps around to the first drop cue if none remain.
     func triggerDrop() {
-        jump(to: cues.indices.first { $0 > lastFiredIndex && cues[$0].hapticDrop })
+        let dropIndex = cues.indices.first { $0 > lastFiredIndex && cues[$0].hapticDrop }
+            ?? (loops ? cues.indices.first { cues[$0].hapticDrop } : nil)
+        jump(to: dropIndex)
     }
 
     /// Stops and rewinds to 0 with no current cue.
@@ -80,6 +107,12 @@ final class ShowTimelineEngine: ObservableObject {
     }
 
     // MARK: - Private
+
+    private func fireDueCues() {
+        while lastFiredIndex + 1 < cues.count, cues[lastFiredIndex + 1].at <= elapsed {
+            fire(index: lastFiredIndex + 1)
+        }
+    }
 
     private func jump(to index: Int?) {
         guard let index else { return }

@@ -169,4 +169,41 @@ struct ShowTimelineEngineTests {
 
         #expect(rig.fired.ids == [1, 2, 1])
     }
+
+    @Test("looping engine wraps back to the first cue after the last cue + padding")
+    func loopsBackToFirstCue() {
+        let clock = FakeClock(Date(timeIntervalSince1970: 1_000_000))
+        let cues = [
+            ShowCue(id: 1, at: 0.0, songID: 1, sceneID: "intro_blue", hapticDrop: false, pollID: nil),
+            ShowCue(id: 2, at: 5.0, songID: 1, sceneID: "chorus_gold", hapticDrop: true, pollID: nil),
+        ]
+        let engine = ShowTimelineEngine(cues: cues, loops: true, loopPadding: 5.0, autoTick: false, now: { clock.now })
+        var fired: [Int] = []
+        engine.onCue = { fired.append($0.id) }
+
+        engine.start()
+        engine.tick()
+        #expect(fired == [1])
+
+        clock.now = clock.now.addingTimeInterval(6.0)
+        engine.tick()
+        #expect(fired == [1, 2])
+
+        clock.now = clock.now.addingTimeInterval(4.5) // total 10.5s -> wraps past 10.0s duration to 0.5s
+        engine.tick()
+        #expect(fired == [1, 2, 1])
+        #expect(engine.currentCue?.id == 1)
+    }
+
+    @Test("looping nextCue wraps from the last cue back to the first")
+    func loopingNextCueWraps() {
+        let cues = [
+            ShowCue(id: 1, at: 0.0, songID: 1, sceneID: "intro_blue", hapticDrop: false, pollID: nil),
+            ShowCue(id: 2, at: 5.0, songID: 1, sceneID: "chorus_gold", hapticDrop: true, pollID: nil),
+        ]
+        let engine = ShowTimelineEngine(cues: cues, loops: true, autoTick: false)
+        engine.nextCue() // id 2
+        engine.nextCue() // wraps to id 1
+        #expect(engine.currentCue?.id == 1)
+    }
 }

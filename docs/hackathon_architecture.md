@@ -28,7 +28,9 @@ ShatterDemo/
 ├── Shared/                              # Target Membership: iOS + watchOS
 │   ├── Models.swift                     # AppRole, SOSState, SOSPacket (16B codec), ShowCue, Incident, WatchMessage
 │   ├── GATTProfile.swift                # BLE Service & Characteristic UUID constants
-│   └── ShowPackData.swift               # Bundled 3-4 song Show Pack + Coldplay video cue timestamps
+│   ├── ShowPackData.swift               # Bundled Show Pack + Coldplay video cue timestamps
+│   ├── ShowTimelineEngine.swift         # Scripted local Show Pack timer (iOS backup + Watch mock fallback)
+│   └── ShowPackAssets.xcassets/         # Bundled song cover art (e.g. YellowCover)
 ├── iOS/
 │   ├── App/
 │   │   ├── ShatterDemoApp.swift         # @main entry point, injects AppCoordinator & Services
@@ -39,7 +41,6 @@ ShatterDemo/
 │   │   ├── MedicScannerService.swift    # CBCentralManager (Medic scanner, EMA RSSI radar, GATT token swap)
 │   │   ├── UWBFinderService.swift       # NISession (UWB distance + simd_float3 direction)
 │   │   ├── WatchSyncService.swift       # WCSession (wakes locked phone on Watch SOS, syncs ShowCues)
-│   │   ├── ShowTimelineEngine.swift     # Scripted local Show Pack timer + manual demo controls
 │   │   └── PresentationBridgeService.swift # Optional URLSessionWebSocketTask for HTML deck sync
 │   ├── Views/
 │   │   ├── RootView.swift               # Role Switcher (Attendee / Steward / Medic) + Status & Demo Reset
@@ -51,14 +52,16 @@ ShatterDemo/
 │   └── Info.plist
 └── watchOS/
     ├── Services/
-    │   ├── WatchConnectivityManager.swift # WCSession (Watch-side ObservableObject hub)
+    │   ├── WatchConnectivityManager.swift # WCSession (Watch-side ObservableObject hub + mock concert fallback)
+    │   ├── ExtendedSessionService.swift   # WKExtendedRuntimeSession (mindfulness mode for frontmost AOD)
     │   └── HapticService.swift          # WKInterfaceDevice Taptic Engine + AOD local notifications
-    └── Views/
-        ├── ConcertTabView.swift         # Horizontal TabView (Left: SOSHoldView | Right: Vertical TabView)
-        ├── AmbientVisualPage.swift      # Tab 1: 100% buttonless full-screen visuals (AOD vs 60 Hz)
-        ├── NowPlayingPage.swift         # Tab 2: Song title, artist, 1-tap Save to Library
-        ├── SOSHoldView.swift            # Left page: 3s hold ring -> 5s cancel -> Active Red + "I'm OK"
-        └── PollSheetView.swift          # (Nice-to-have) 2-button live crowd poll
+    ├── Views/
+    │   ├── ConcertTabView.swift         # Horizontal TabView (Left: SOSHoldView | Right: Vertical TabView)
+    │   ├── AmbientVisualPage.swift      # Tab 1: 100% buttonless full-screen visuals (AOD ring vs 60 Hz)
+    │   ├── NowPlayingPage.swift         # Tab 2: Album thumbnail, song/artist, Add to Library (AOD: large art + title)
+    │   ├── SOSHoldView.swift            # Left page: expanding red SOS circle -> 5s cancel -> dark Active + "I'm OK"
+    │   └── PollSheetView.swift          # 2-button live crowd poll (suppressed on SOS tab & in AOD)
+    └── Info.plist                       # WKBackgroundModes = ["mindfulness"]
 ```
 
 ---
@@ -121,9 +124,10 @@ ShatterDemo/
   - Outer horizontal `TabView` starting on page `1`; **swipe left** reveals `SOSHoldView`.
   - Main vertical `TabView` (`.verticalPage`, Digital Crown or swipe up/down):
     - **Tab 1 (`AmbientVisualPage`):** 100% buttonless, edge-to-edge Show Pack visuals/artwork (dark minimal ring in AOD; 60 Hz when wrist is raised).
-    - **Tab 2 (`NowPlayingPage`):** Song title, artist, and large 1-tap **"Save to Library"** button with haptic checkmark.
-- **`SOSHoldView`**: 3s press-and-hold ring → 5s cancel stop window → Active Red SOS with persistent `"I'm OK"` button.
-- **`PollSheetView`** *(Nice-to-have)*: 2-button live crowd poll triggered by a Show Pack cue.
+    - **Tab 2 (`NowPlayingPage`):** Apple Music–inspired layout with song thumbnail, title, artist, and 1-tap **"Add to Library"** button; in AOD (`isLuminanceReduced`), switches to pure black with a larger thumbnail and title only.
+  - `ExtendedSessionService` keeps the app frontmost in AOD (`NowPlayingPage` on wrist-down, jumping back to `AmbientVisualPage` on wake unless SOS is active).
+- **`SOSHoldView`**: Compact red **SOS** circle that expands to fill the screen over the 3s hold → full-red 5s cancel countdown (clock hidden) → dark OLED Active state with `"Help is on the way"` and `"I'm OK"` button.
+- **`PollSheetView`**: 2-button live crowd poll triggered by a Show Pack cue (never presented on the SOS tab or in AOD; cleared when a subsequent cue has `pollID == nil`).
 
 ---
 

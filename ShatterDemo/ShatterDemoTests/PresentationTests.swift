@@ -311,8 +311,8 @@ struct NowPlayingPresentationTests {
     @Test("a playing, unsaved song can be saved")
     func playingUnsaved() {
         let p = NowPlayingPresentation(cue: cue, savedSongIDs: [2])
-        #expect(p.title == "Yellow Lights")
-        #expect(p.artist == "The Shatter Band")
+        #expect(p.title == "Yellow")
+        #expect(p.artist == "Coldplay")
         #expect(p.buttonTitle == "Save to Library")
         #expect(p.canSave)
     }
@@ -320,7 +320,7 @@ struct NowPlayingPresentationTests {
     @Test("a saved song shows Saved and cannot be saved again")
     func playingSaved() {
         let p = NowPlayingPresentation(cue: cue, savedSongIDs: [1])
-        #expect(p.title == "Yellow Lights")
+        #expect(p.title == "Yellow")
         #expect(p.buttonTitle == "Saved")
         #expect(p.canSave == false)
     }

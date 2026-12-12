@@ -23,20 +23,26 @@ final class WatchConnectivityManager: ObservableObject {
     @Published private(set) var showCancelledBanner = false
     @Published private(set) var savedSongIDs: Set<Int> = []
     @Published private(set) var activePoll: Poll?
+    @Published private(set) var isMockConcertRunning = false
 
     let transport: WatchTransporting
     let haptics: HapticPlaying
+    private let mockEngine: ShowTimelineEngine?
     private let idGenerator: () -> UInt32
+    private var hasReceivedLiveCue = false
 
     init(
         transport: WatchTransporting,
         haptics: HapticPlaying,
+        mockEngine: ShowTimelineEngine? = nil,
         idGenerator: @escaping () -> UInt32 = { UInt32.random(in: 1...UInt32.max) }
     ) {
         self.transport = transport
         self.haptics = haptics
+        self.mockEngine = mockEngine
         self.idGenerator = idGenerator
         transport.onMessage = { [weak self] message in self?.receive(message) }
+        mockEngine?.onCue = { [weak self] cue in self?.applyCue(cue) }
     }
 
     /// SOS hold-view events. Applies `SOSFlow`; effects: haptic → `haptics.play`,
@@ -65,15 +71,18 @@ final class WatchConnectivityManager: ObservableObject {
     func receive(_ message: WatchMessage) {
         switch message {
         case .showCue(let cue):
-            currentCue = cue
-            if cue.hapticDrop { haptics.play(.drop) }
-            if let pollID = cue.pollID { activePoll = ShowPackData.poll(pollID) }
+            hasReceivedLiveCue = true
+            stopMockConcert()
+            applyCue(cue)
         case .sosStateSync(let activeID):
             syncSOS(activeID: activeID)
         case .medicNearby:
             medicIsNearby = true
             haptics.play(.notification)
         case .demoReset:
+            stopMockConcert()
+            mockEngine?.reset()
+            hasReceivedLiveCue = false
             sosState = .idle
             currentCue = nil
             medicIsNearby = false
@@ -107,6 +116,53 @@ final class WatchConnectivityManager: ObservableObject {
 
     func clearCancelledBanner() {
         showCancelledBanner = false
+    }
+
+    // MARK: - Standalone Mock Concert Fallback
+
+    /// Starts the local looping mock concert if no live iPhone cue has arrived yet.
+    func startMockConcertIfNeeded() {
+        guard let mockEngine, !hasReceivedLiveCue, !isMockConcertRunning else { return }
+        mockEngine.start()
+        mockEngine.tick()
+        isMockConcertRunning = true
+    }
+
+    /// Stops the local mock concert (called automatically when a live cue arrives from iPhone).
+    func stopMockConcert() {
+        guard let mockEngine else { return }
+        mockEngine.pause()
+        isMockConcertRunning = false
+    }
+
+    /// Toggles the local mock concert on/off for Watch-only UI testing.
+    func toggleMockConcert() {
+        guard let mockEngine else { return }
+        if isMockConcertRunning {
+            stopMockConcert()
+        } else {
+            mockEngine.start()
+            mockEngine.tick()
+            isMockConcertRunning = true
+        }
+    }
+
+    func nextMockCue() {
+        mockEngine?.nextCue()
+    }
+
+    func triggerMockDrop() {
+        mockEngine?.triggerDrop()
+    }
+
+    func triggerMockPoll() {
+        activePoll = ShowPackData.polls.first
+    }
+
+    private func applyCue(_ cue: ShowCue) {
+        currentCue = cue
+        if cue.hapticDrop { haptics.play(.drop) }
+        activePoll = cue.pollID.flatMap(ShowPackData.poll)
     }
 
     private func syncSOS(activeID: UInt32?) {

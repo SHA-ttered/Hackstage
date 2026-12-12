@@ -28,6 +28,32 @@ struct WatchViewTests {
         #expect(ConcertTabView.initialVerticalPage == .visuals)
     }
 
+    @Test("AOD switches to Now Playing and wake switches back to Concert visuals unless SOS is active")
+    func aodTabSwitching() {
+        let aod = ConcertTabView.targetPages(isLuminanceReduced: true, sosState: .idle)
+        #expect(aod?.0 == .main)
+        #expect(aod?.1 == .nowPlaying)
+
+        let wake = ConcertTabView.targetPages(isLuminanceReduced: false, sosState: .idle)
+        #expect(wake?.0 == .main)
+        #expect(wake?.1 == .visuals)
+
+        #expect(ConcertTabView.targetPages(isLuminanceReduced: true, sosState: .active(sosID: 7)) == nil)
+        #expect(ConcertTabView.targetPages(isLuminanceReduced: false, sosState: .active(sosID: 7)) == nil)
+    }
+
+    @Test("polls never present on the SOS tab or during any active SOS flow")
+    func pollsBlockedOnSOSTab() throws {
+        let poll = try #require(ShowPackData.polls.first)
+        #expect(ConcertTabView.shouldPresentPoll(activePoll: poll, page: .main, sosState: .idle) == true)
+        #expect(ConcertTabView.shouldPresentPoll(activePoll: poll, page: .sos, sosState: .idle) == false)
+        #expect(ConcertTabView.shouldPresentPoll(activePoll: poll, page: .main, sosState: .holding(progress: 0.5)) == false)
+        #expect(ConcertTabView.shouldPresentPoll(activePoll: poll, page: .main, sosState: .countdown(secondsLeft: 4)) == false)
+        #expect(ConcertTabView.shouldPresentPoll(activePoll: poll, page: .main, sosState: .active(sosID: 1)) == false)
+        #expect(ConcertTabView.shouldPresentPoll(activePoll: poll, page: .main, sosState: .idle, isLuminanceReduced: true) == false)
+        #expect(ConcertTabView.shouldPresentPoll(activePoll: nil, page: .main, sosState: .idle) == false)
+    }
+
     @Test("ConcertTabView renders with an injected manager")
     func concertTabView() {
         expectRenders(ConcertTabView().environmentObject(makeManager()))
@@ -43,14 +69,20 @@ struct WatchViewTests {
         #expect(p.sceneName == "Chorus")
     }
 
-    @Test("NowPlayingPage renders unsaved and saved", arguments: [false, true])
+    @Test("NowPlayingPage renders unsaved and saved, awake and AOD", arguments: [false, true])
     func nowPlaying(saved: Bool) {
         let ids: Set<Int> = saved ? [1] : []
-        expectRenders(NowPlayingPage(cue: chorusCue, savedSongIDs: ids, onSave: {}))
+        expectRenders(NowPlayingPage(cue: chorusCue, savedSongIDs: ids, isLuminanceReduced: false, onSave: {}))
+        expectRenders(NowPlayingPage(cue: chorusCue, savedSongIDs: ids, isLuminanceReduced: true, onSave: {}))
         let p = NowPlayingPresentation(cue: chorusCue, savedSongIDs: ids)
-        #expect(p.title == "Yellow Lights")
+        #expect(p.title == "Yellow")
         #expect(p.buttonTitle == (saved ? "Saved" : "Save to Library"))
         #expect(p.canSave == !saved)
+
+        let watchSize = CGSize(width: 198, height: 242)
+        let awakeThumb = NowPlayingPage.thumbnailSize(for: watchSize, isLuminanceReduced: false)
+        let aodThumb = NowPlayingPage.thumbnailSize(for: watchSize, isLuminanceReduced: true)
+        #expect(aodThumb > awakeThumb)
     }
 
     @Test("NowPlayingPage renders without a cue")
@@ -74,6 +106,21 @@ struct WatchViewTests {
     func sosHoldExtras() {
         expectRenders(SOSHoldView(state: .active(sosID: 9), medicIsNearby: true, showCancelledBanner: false, onEvent: { _ in }))
         expectRenders(SOSHoldView(state: .idle, medicIsNearby: false, showCancelledBanner: true, onEvent: { _ in }))
+    }
+
+    @Test("SOSHoldView circle expands while holding, fills on countdown, and resets when active")
+    func sosCircleExpansion() {
+        let watchSize = CGSize(width: 198, height: 242)
+        let diameter = SOSHoldView.circleDiameter(for: watchSize)
+        #expect(diameter >= 86 && diameter <= 112)
+
+        let cover = SOSHoldView.coverScale(diameter: diameter, size: watchSize)
+        #expect(cover > 2)
+        #expect(SOSHoldView.circleScale(for: .idle, cover: cover) == 1)
+        let half = SOSHoldView.circleScale(for: .holding(progress: 0.5), cover: cover)
+        #expect(half > 1 && half < cover)
+        #expect(SOSHoldView.circleScale(for: .countdown(secondsLeft: 3), cover: cover) == cover)
+        #expect(SOSHoldView.circleScale(for: .active(sosID: 1), cover: cover) == 1)
     }
 
     @Test("PollSheetView renders the poll")

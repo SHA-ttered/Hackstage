@@ -158,7 +158,7 @@ struct ShowPackDataTests {
 
     @Test("lookups return the matching record")
     func lookupsReturnMatch() {
-        #expect(ShowPackData.song(1)?.title == "Yellow Lights")
+        #expect(ShowPackData.song(1)?.title == "Yellow")
         #expect(ShowPackData.scene("chorus_gold")?.name == "Chorus")
         #expect(ShowPackData.poll(1)?.options.count == 2)
     }
@@ -173,5 +173,20 @@ struct ShowPackDataTests {
     @Test("every scene has at least one color")
     func scenesHaveColors() {
         #expect(ShowPackData.scenes.allSatisfy { !$0.colorHexes.isEmpty })
+    }
+
+    @Test("mockConcertCues are sorted, unique, and resolve all references")
+    func mockConcertCuesValid() {
+        let cues = ShowPackData.mockConcertCues
+        #expect(!cues.isEmpty)
+        #expect(cues.map(\.at) == cues.map(\.at).sorted())
+        #expect(Set(cues.map(\.id)).count == cues.count)
+        for cue in cues {
+            #expect(ShowPackData.song(cue.songID) != nil)
+            #expect(ShowPackData.scene(cue.sceneID) != nil)
+            if let pollID = cue.pollID {
+                #expect(ShowPackData.poll(pollID) != nil)
+            }
+        }
     }
 }
