@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shatter Demo — Service-Based CoreBluetooth Architecture</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .flow-edge {
+      transition: opacity 0.2s ease, stroke-width 0.2s ease;
+    }
+    .flow-node {
+      transition: opacity 0.2s ease, transform 0.15s ease;
+      cursor: pointer;
+    }
+    .flow-node:hover rect.node-box {
+      stroke-width: 2.2;
+    }
+    .dimmed {
+      opacity: 0.16;
+    }
+    .highlighted {
+      opacity: 1;
+    }
+    .tab-btn[aria-selected="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .flow-btn[aria-pressed="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 flex flex-col gap-4">
+      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">
+              Service-Based Reactive Pattern
+            </span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">
+              CoreBluetooth + Steward Relay
+            </span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">
+              0 External Libs · Free Apple ID
+            </span>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-semibold tracking-tight">
+            Shatter Demo — Service-Based CoreBluetooth Architecture
+          </h1>
+          <p class="text-sm text-[var(--muted-foreground)] max-w-3xl">
+            Single Xcode project (<code class="font-mono text-[var(--code-foreground)]">iOS</code> + <code class="font-mono text-[var(--code-foreground)]">watchOS</code> + <code class="font-mono text-[var(--code-foreground)]">Shared/</code>) built on our <strong>Service-Driven Reactive UI</strong> pattern (<code class="font-mono text-[var(--code-foreground)]">AppCoordinator</code> + <code class="font-mono text-[var(--code-foreground)]">ObservableObject</code> services). Attendee iPhone stays <strong>locked in pocket</strong> advertising a BLE beacon; foreground <strong>Steward</strong> relays 16-byte <code class="font-mono text-[var(--code-foreground)]">SOSPacket</code>s to the <strong>Medic</strong>, who closes the last meters with BLE Radar + UWB.
+          </p>
+        </div>
+        <div class="grid grid-cols-3 gap-2 shrink-0 text-center">
+          <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2">
+            <div class="text-lg font-semibold tabular-nums">10</div>
+            <div class="text-xs text-[var(--muted-foreground)]">Services</div>
+          </div>
+          <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2">
+            <div class="text-lg font-semibold tabular-nums">9</div>
+            <div class="text-xs text-[var(--muted-foreground)]">Views</div>
+          </div>
+          <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2">
+            <div class="text-lg font-semibold tabular-nums">16 B</div>
+            <div class="text-xs text-[var(--muted-foreground)]">SOSPacket</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex items-center gap-2 overflow-x-auto whitespace-nowrap pt-2 border-t border-[var(--card-border)]" role="tablist">
+        <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--border)] transition-colors" role="tab" aria-selected="true" data-tab="diagram">
+          1. Interaction Diagram
+        </button>
+        <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--border)] transition-colors" role="tab" aria-selected="false" data-tab="services">
+          2. Services Breakdown (10)
+        </button>
+        <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--border)] transition-colors" role="tab" aria-selected="false" data-tab="views">
+          3. Views Breakdown (9)
+        </button>
+        <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded-lg border border-[var(--border)] transition-colors" role="tab" aria-selected="false" data-tab="protocol">
+          4. BLE GATT, Models &amp; Guardrails
+        </button>
+      </nav>
+    </header>
+
+    <!-- TAB 1: INTERACTION DIAGRAM -->
+    <section id="tab-diagram" class="tab-panel space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-semibold">Interactive Service &amp; Radio-Flow Diagram</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Filter by runtime flow or click any service/view box to inspect its @Published state, Apple framework, and inputs/outputs.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button class="flow-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)]" aria-pressed="true" data-flow="all">All Flows</button>
+            <button class="flow-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)]" aria-pressed="false" data-flow="show">1. Live Show Sync</button>
+            <button class="flow-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)]" aria-pressed="false" data-flow="relay">2. BLE Beacon &amp; Steward Relay</button>
+            <button class="flow-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)]" aria-pressed="false" data-flow="uwb">3. Radar &amp; UWB Last-Meter</button>
+            <button class="flow-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)]" aria-pressed="false" data-flow="cancel">4. Cancel ("I'm OK")</button>
+          </div>
+        </div>
+
+        <!-- SVG Diagram -->
+        <div class="w-full overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--background)] p-2">
+          <svg id="arch-svg" viewBox="0 0 1160 640" class="w-full min-w-[960px] h-auto select-none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arrow-default" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="arrow-show" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-1)" />
+              </marker>
+              <marker id="arrow-relay" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--error)" />
+              </marker>
+              <marker id="arrow-uwb" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success)" />
+              </marker>
+              <marker id="arrow-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warning)" />
+              </marker>
+            </defs>
+
+            <!-- Zone 1: Laptop -->
+            <rect x="14" y="14" width="212" height="122" rx="10" fill="var(--card)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="26" y="36" font-size="12" font-weight="600" fill="var(--muted-foreground)">LAPTOP (HTML DECK)</text>
+
+            <!-- Zone 2: Apple Watch -->
+            <rect x="14" y="156" width="224" height="470" rx="10" fill="var(--card)" stroke="var(--border)" />
+            <text x="26" y="178" font-size="12" font-weight="600" fill="var(--chart-2)">APPLE WATCH (watchOS)</text>
+
+            <!-- Zone 3: Attendee iPhone (Locked) -->
+            <rect x="268" y="14" width="320" height="612" rx="10" fill="var(--card)" stroke="var(--border)" />
+            <text x="280" y="36" font-size="12" font-weight="600" fill="var(--chart-1)">ATTENDEE iPHONE (LOCKED)</text>
+
+            <!-- Zone 4: Steward iPhone (Foreground) -->
+            <rect x="618" y="14" width="234" height="612" rx="10" fill="var(--card)" stroke="var(--border)" />
+            <text x="630" y="36" font-size="12" font-weight="600" fill="var(--warning)">STEWARD (FOREGROUND)</text>
+
+            <!-- Zone 5: Medic iPhone (Projected) -->
+            <rect x="882" y="14" width="264" height="612" rx="10" fill="var(--card)" stroke="var(--border)" />
+            <text x="894" y="36" font-size="12" font-weight="600" fill="var(--error)">MEDIC iPHONE (PROJECTED)</text>
+
+            <!-- EDGES -->
+            <!-- HTML Deck -> PresentationBridgeService -->
+            <g class="flow-edge" data-flows="show">
+              <path d="M 212 86 L 284 86" fill="none" stroke="var(--chart-1)" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrow-show)" />
+              <text x="248" y="78" font-size="12" text-anchor="middle" fill="var(--chart-1)">WS</text>
+            </g>
+
+            <!-- Show Services -> AppCoordinator -->
+            <g class="flow-edge" data-flows="show">
+              <path d="M 428 124 L 428 156" fill="none" stroke="var(--chart-1)" stroke-width="2" marker-end="url(#arrow-show)" />
+            </g>
+
+            <!-- AppCoordinator <-> WatchSyncService -->
+            <g class="flow-edge" data-flows="show relay uwb cancel">
+              <path d="M 372 238 L 372 286" fill="none" stroke="var(--chart-2)" stroke-width="2" marker-end="url(#arrow-default)" marker-start="url(#arrow-relay)" />
+            </g>
+
+            <!-- WatchSyncService <-> WatchConnectivityManager -->
+            <g class="flow-edge" data-flows="show relay uwb cancel">
+              <path d="M 284 326 L 222 326" fill="none" stroke="var(--chart-2)" stroke-width="2.2" marker-end="url(#arrow-default)" marker-start="url(#arrow-default)" />
+              <text x="253" y="316" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">WC</text>
+            </g>
+
+            <!-- WatchConnectivityManager -> ConcertTabView -->
+            <g class="flow-edge" data-flows="show">
+              <path d="M 126 286 L 126 254" fill="none" stroke="var(--chart-1)" stroke-width="2" marker-end="url(#arrow-show)" />
+            </g>
+
+            <!-- WatchConnectivityManager -> HapticService -->
+            <g class="flow-edge" data-flows="show uwb">
+              <path d="M 126 364 L 126 420" fill="none" stroke="var(--warning)" stroke-width="2" marker-end="url(#arrow-warn)" />
+            </g>
+
+            <!-- SOSHoldView -> WatchConnectivityManager -->
+            <g class="flow-edge" data-flows="relay cancel">
+              <path d="M 64 522 L 64 366" fill="none" stroke="var(--error)" stroke-width="2" marker-end="url(#arrow-relay)" />
+            </g>
+
+            <!-- AppCoordinator <-> SOSBeaconService -->
+            <g class="flow-edge" data-flows="relay uwb cancel">
+              <path d="M 498 238 L 498 396" fill="none" stroke="var(--error)" stroke-width="2" marker-end="url(#arrow-relay)" marker-start="url(#arrow-uwb)" />
+            </g>
+
+            <!-- AppCoordinator <-> UWBFinderService (Attendee) -->
+            <g class="flow-edge" data-flows="uwb">
+              <path d="M 456 238 L 456 522" fill="none" stroke="var(--success)" stroke-width="2" marker-end="url(#arrow-uwb)" marker-start="url(#arrow-uwb)" />
+            </g>
+
+            <!-- SOSBeaconService -> StewardRelayService (BLE SOS_ORIGIN) -->
+            <g class="flow-edge" data-flows="relay cancel">
+              <path d="M 572 426 L 634 426" fill="none" stroke="var(--error)" stroke-width="2.4" marker-end="url(#arrow-relay)" />
+              <text x="603" y="416" font-size="12" text-anchor="middle" fill="var(--error)">BLE</text>
+            </g>
+
+            <!-- StewardRelayService -> StewardView -->
+            <g class="flow-edge" data-flows="relay cancel">
+              <path d="M 735 396 L 735 234" fill="none" stroke="var(--warning)" stroke-width="2" marker-end="url(#arrow-warn)" />
+            </g>
+
+            <!-- StewardRelayService -> MedicScannerService (BLE SOS_RELAY) -->
+            <g class="flow-edge" data-flows="relay cancel">
+              <path d="M 836 426 L 898 426" fill="none" stroke="var(--warning)" stroke-width="2.4" marker-end="url(#arrow-warn)" />
+              <text x="867" y="416" font-size="12" text-anchor="middle" fill="var(--warning)">Relay</text>
+            </g>
+
+            <!-- SOSBeaconService <-> MedicScannerService (Direct BLE Radar + GATT Token Swap) -->
+            <g class="flow-edge" data-flows="uwb">
+              <path d="M 572 476 C 670 510, 790 510, 898 476" fill="none" stroke="var(--success)" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#arrow-uwb)" marker-start="url(#arrow-uwb)" />
+              <text x="735" y="514" font-size="12" text-anchor="middle" fill="var(--success)">BLE Radar + GATT NI Token Swap</text>
+            </g>
+
+            <!-- Attendee UWB <-> Medic UWB -->
+            <g class="flow-edge" data-flows="uwb">
+              <path d="M 572 562 L 898 562" fill="none" stroke="var(--success)" stroke-width="2.6" stroke-dasharray="6 3" marker-end="url(#arrow-uwb)" marker-start="url(#arrow-uwb)" />
+              <text x="735" y="553" font-size="12" text-anchor="middle" fill="var(--success)">Direct UWB (NearbyInteraction)</text>
+            </g>
+
+            <!-- MedicScannerService -> MedicView -->
+            <g class="flow-edge" data-flows="relay cancel">
+              <path d="M 960 396 L 960 156" fill="none" stroke="var(--error)" stroke-width="2" marker-end="url(#arrow-relay)" />
+            </g>
+
+            <!-- MedicScannerService -> RadarView / UWBCompassView -->
+            <g class="flow-edge" data-flows="uwb">
+              <path d="M 1054 396 L 1054 294" fill="none" stroke="var(--success)" stroke-width="2" marker-end="url(#arrow-uwb)" />
+            </g>
+
+            <!-- Medic UWBFinderService -> UWBCompassView -->
+            <g class="flow-edge" data-flows="uwb">
+              <path d="M 1094 522 L 1094 294" fill="none" stroke="var(--success)" stroke-width="2" marker-end="url(#arrow-uwb)" />
+            </g>
+
+            <!-- NODES -->
+            <!-- Laptop -->
+            <g class="flow-node" data-node="htmlDeck" data-flows="show">
+              <rect class="node-box" x="28" y="48" width="184" height="76" rx="8" fill="var(--background)" stroke="var(--chart-1)" stroke-width="1.5" />
+              <text x="120" y="75" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">HTML Slide Deck</text>
+              <text x="120" y="95" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Coldplay &lt;video&gt; cues</text>
+              <text x="120" y="112" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Optional WS / 1-Tap</text>
+            </g>
+
+            <!-- Watch Nodes -->
+            <g class="flow-node" data-node="concertTab" data-flows="show">
+              <rect class="node-box" x="28" y="190" width="194" height="64" rx="8" fill="var(--background)" stroke="var(--chart-1)" stroke-width="1.5" />
+              <text x="125" y="217" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">ConcertTabView</text>
+              <text x="125" y="237" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Visuals ↕ Song · ⇠ SOS</text>
+            </g>
+
+            <g class="flow-node" data-node="watchConn" data-flows="show relay uwb cancel">
+              <rect class="node-box" x="28" y="286" width="194" height="78" rx="8" fill="var(--background)" stroke="var(--chart-2)" stroke-width="1.5" />
+              <text x="125" y="314" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">WatchConnectivityMgr</text>
+              <text x="125" y="334" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">ObservableObject</text>
+              <text x="125" y="350" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">WCSession (Watch)</text>
+            </g>
+
+            <g class="flow-node" data-node="hapticService" data-flows="show uwb">
+              <rect class="node-box" x="88" y="420" width="134" height="68" rx="8" fill="var(--background)" stroke="var(--warning)" stroke-width="1.5" />
+              <text x="155" y="447" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">HapticService</text>
+              <text x="155" y="467" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Taptic + LocalNotif</text>
+            </g>
+
+            <g class="flow-node" data-node="sosHold" data-flows="relay cancel">
+              <rect class="node-box" x="28" y="522" width="194" height="82" rx="8" fill="var(--background)" stroke="var(--error)" stroke-width="1.5" />
+              <text x="125" y="550" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">SOSHoldView (Left)</text>
+              <text x="125" y="570" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">3s hold → 5s cancel</text>
+              <text x="125" y="587" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Active Red + "I'm OK"</text>
+            </g>
+
+            <!-- Attendee iPhone Nodes -->
+            <g class="flow-node" data-node="showServices" data-flows="show">
+              <rect class="node-box" x="284" y="48" width="288" height="76" rx="8" fill="var(--background)" stroke="var(--chart-1)" stroke-width="1.5" />
+              <text x="428" y="75" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">PresentationBridge &amp; ShowTimeline</text>
+              <text x="428" y="95" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">WS Client + 1-Tap Fallback Timer</text>
+              <text x="428" y="112" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">AttendeeView + PhoneSOSButton</text>
+            </g>
+
+            <g class="flow-node" data-node="appCoordinator" data-flows="show relay uwb cancel">
+              <rect class="node-box" x="284" y="156" width="288" height="82" rx="8" fill="var(--background)" stroke="var(--primary)" stroke-width="2" />
+              <text x="428" y="184" font-size="13" font-weight="700" text-anchor="middle" fill="var(--foreground)">AppCoordinator (@MainActor)</text>
+              <text x="428" y="204" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Single Source of Truth · Owns Services</text>
+              <text x="428" y="221" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Posts "Medic is close" local notif</text>
+            </g>
+
+            <g class="flow-node" data-node="watchSync" data-flows="show relay uwb cancel">
+              <rect class="node-box" x="284" y="286" width="160" height="78" rx="8" fill="var(--background)" stroke="var(--chart-2)" stroke-width="1.5" />
+              <text x="364" y="314" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">WatchSyncService</text>
+              <text x="364" y="334" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Wakes locked phone</text>
+              <text x="364" y="350" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Two-way SOS sync</text>
+            </g>
+
+            <g class="flow-node" data-node="sosBeacon" data-flows="relay uwb cancel">
+              <rect class="node-box" x="284" y="396" width="288" height="90" rx="8" fill="var(--background)" stroke="var(--error)" stroke-width="1.5" />
+              <text x="428" y="423" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">SOSBeaconService (Peripheral)</text>
+              <text x="428" y="443" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Advertises SOS_ORIGIN (works locked!)</text>
+              <text x="428" y="460" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">GATT: 16B packet, niToken, medicToken</text>
+              <text x="428" y="476" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Notify on "I'm OK" cancel (30s linger)</text>
+            </g>
+
+            <g class="flow-node" data-node="uwbAttendee" data-flows="uwb">
+              <rect class="node-box" x="284" y="522" width="288" height="82" rx="8" fill="var(--background)" stroke="var(--success)" stroke-width="1.5" />
+              <text x="428" y="550" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">UWBFinderService (Attendee)</text>
+              <text x="428" y="570" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Starts on notification tap (foreground)</text>
+              <text x="428" y="587" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">NISession + archived NIDiscoveryToken</text>
+            </g>
+
+            <!-- Steward iPhone Nodes -->
+            <g class="flow-node" data-node="stewardView" data-flows="relay cancel">
+              <rect class="node-box" x="634" y="128" width="202" height="106" rx="8" fill="var(--background)" stroke="var(--warning)" stroke-width="1.5" />
+              <text x="735" y="156" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">StewardView</text>
+              <text x="735" y="176" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Screen-on Relay UI</text>
+              <text x="735" y="194" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">"Relayed SOS · hop 1"</text>
+              <text x="735" y="212" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Zone tag + RSSI log</text>
+            </g>
+
+            <g class="flow-node" data-node="stewardRelay" data-flows="relay cancel">
+              <rect class="node-box" x="634" y="396" width="202" height="90" rx="8" fill="var(--background)" stroke="var(--warning)" stroke-width="1.5" />
+              <text x="735" y="423" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">StewardRelayService</text>
+              <text x="735" y="443" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Central + Peripheral</text>
+              <text x="735" y="460" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Reads SOS_ORIGIN,</text>
+              <text x="735" y="476" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">stamps &amp; advertises RELAY</text>
+            </g>
+
+            <!-- Medic iPhone Nodes -->
+            <g class="flow-node" data-node="medicView" data-flows="relay cancel">
+              <rect class="node-box" x="898" y="48" width="232" height="108" rx="8" fill="var(--background)" stroke="var(--error)" stroke-width="1.5" />
+              <text x="1014" y="75" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">MedicView (Floorplan)</text>
+              <text x="1014" y="95" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Red Pin + Alert Sound</text>
+              <text x="1014" y="113" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">"near Steward · hop 1"</text>
+              <text x="1014" y="131" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Relay-Only Demo Toggle</text>
+            </g>
+
+            <g class="flow-node" data-node="medicFinderViews" data-flows="uwb">
+              <rect class="node-box" x="898" y="186" width="232" height="108" rx="8" fill="var(--background)" stroke="var(--success)" stroke-width="1.5" />
+              <text x="1014" y="213" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">RadarView &amp; UWBCompassView</text>
+              <text x="1014" y="233" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">1. BLE RSSI Hot/Cold (locked)</text>
+              <text x="1014" y="251" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">2. UWB Arrow + Meters</text>
+              <text x="1014" y="269" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">(6.4m → 0.4m after tap)</text>
+            </g>
+
+            <g class="flow-node" data-node="medicScanner" data-flows="relay uwb cancel">
+              <rect class="node-box" x="898" y="396" width="232" height="90" rx="8" fill="var(--background)" stroke="var(--error)" stroke-width="1.5" />
+              <text x="1014" y="423" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">MedicScannerService</text>
+              <text x="1014" y="443" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Scans SOS_RELAY / ORIGIN</text>
+              <text x="1014" y="460" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">EMA RSSI Radar smoothing</text>
+              <text x="1014" y="476" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Swaps GATT NI tokens &lt;10m</text>
+            </g>
+
+            <g class="flow-node" data-node="uwbMedic" data-flows="uwb">
+              <rect class="node-box" x="898" y="522" width="232" height="82" rx="8" fill="var(--background)" stroke="var(--success)" stroke-width="1.5" />
+              <text x="1014" y="550" font-size="13" font-weight="600" text-anchor="middle" fill="var(--foreground)">UWBFinderService (Medic)</text>
+              <text x="1014" y="570" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">NISession peer ranging</text>
+              <text x="1014" y="587" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">distance (m) + simd_float3</text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- Inspector Panel -->
+        <div id="node-inspector" class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+            <div class="flex items-center gap-2">
+              <span id="insp-badge" class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">iOS Core Brain</span>
+              <h3 id="insp-title" class="text-sm font-semibold">AppCoordinator (Click any node above to inspect)</h3>
+            </div>
+            <span id="insp-framework" class="text-xs font-mono text-[var(--muted-foreground)]">SwiftUI · Combine (@MainActor)</span>
+          </div>
+          <p id="insp-desc" class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-2">
+            Central ObservableObject coordinator on iOS. Owns the active AppRole, currentCue, activeSOS, incidents, and savedSongs, wiring SOSBeaconService, StewardRelayService, MedicScannerService, UWBFinderService, WatchSyncService, and ShowTimelineEngine cleanly without circular dependencies.
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-xs">
+            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-md p-2.5">
+              <div class="font-semibold mb-1">Inputs / Triggers</div>
+              <div id="insp-in" class="text-[var(--muted-foreground)]">Watch SOS/Cancel, PhoneSOSButton, BLE callbacks, WebSocket/Timer ShowCues, Role Switcher</div>
+            </div>
+            <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-md p-2.5">
+              <div class="font-semibold mb-1">Outputs / Side Effects</div>
+              <div id="insp-out" class="text-[var(--muted-foreground)]">Publishes @Published state to Views, starts/stops BLE &amp; UWB services, posts 'Medic is close' notification</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SERVICES BREAKDOWN -->
+    <section id="tab-services" class="tab-panel hidden space-y-5">
+      <div class="space-y-3">
+        <h2 class="text-base font-semibold">iOS Services (<code class="font-mono text-[var(--code-foreground)]">ObservableObject</code> + Delegate Pattern)</h2>
+        <div id="ios-services-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </div>
+      <div class="space-y-3">
+        <h2 class="text-base font-semibold">watchOS Services (Wrist Interface)</h2>
+        <div id="watch-services-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: VIEWS BREAKDOWN -->
+    <section id="tab-views" class="tab-panel hidden space-y-5">
+      <div class="space-y-3">
+        <h2 class="text-base font-semibold">iOS Views (Role-Switched: Attendee / Steward / Medic)</h2>
+        <div id="ios-views-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </div>
+      <div class="space-y-3">
+        <h2 class="text-base font-semibold">watchOS Views (Exact Fitness-App 2D Paging UX)</h2>
+        <div id="watch-views-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: BLE GATT, MODELS & GUARDRAILS -->
+    <section id="tab-protocol" class="tab-panel hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- GATT Table -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-3">
+          <h2 class="text-sm font-semibold">BLE GATT Profile (<code class="font-mono text-[var(--code-foreground)]">Shared/GATTProfile.swift</code>)</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                  <th class="py-2 pr-3 font-medium">UUID</th>
+                  <th class="py-2 pr-3 font-medium">Kind</th>
+                  <th class="py-2 pr-3 font-medium">Host</th>
+                  <th class="py-2 font-medium">Purpose</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--card-border)]">
+                <tr>
+                  <td class="py-2 pr-3 font-mono font-semibold">SOS_ORIGIN</td>
+                  <td class="py-2 pr-3">Service</td>
+                  <td class="py-2 pr-3">Attendee</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Locked-phone distress flag; Medic radar locks onto this</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-mono font-semibold">SOS_RELAY</td>
+                  <td class="py-2 pr-3">Service</td>
+                  <td class="py-2 pr-3">Steward</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Relayed SOS; Medic "relay-only" scans this</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-mono font-semibold">packet</td>
+                  <td class="py-2 pr-3">Read+Notify</td>
+                  <td class="py-2 pr-3">Both</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">16-byte binary <code>SOSPacket</code></td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-mono font-semibold">niToken</td>
+                  <td class="py-2 pr-3">Read+Notify</td>
+                  <td class="py-2 pr-3">Attendee</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Attendee UWB discovery token</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-3 font-mono font-semibold">medicToken</td>
+                  <td class="py-2 pr-3">Write</td>
+                  <td class="py-2 pr-3">Attendee</td>
+                  <td class="py-2 text-[var(--muted-foreground)]">Medic writes its UWB token here (&lt;10m)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Shared Models -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-3">
+          <h2 class="text-sm font-semibold">Shared Models (<code class="font-mono text-[var(--code-foreground)]">Shared/Models.swift</code>)</h2>
+          <pre class="text-xs font-mono bg-[var(--background)] border border-[var(--border)] rounded-lg p-3 overflow-x-auto leading-relaxed"><code>enum AppRole: String, CaseIterable {
+    case attendee, steward, medic
+}
+
+enum SOSState: Equatable {
+    case idle
+    case holding(progress: Double)   // 3s hold ring
+    case countdown(secondsLeft: Int) // 5s cancel window
+    case active(sosID: UInt32)
+}
+
+// Fixed 16-byte little-endian binary packet for BLE GATT
+struct SOSPacket: Equatable {
+    let sosID: UInt32          // 4B random per incident
+    var status: UInt8          // 1B: 1 = active, 2 = cancelled
+    var timestamp: UInt32      // 4B seconds since 2026-01-01
+    let originZone: UInt8      // 1B simulated zone
+    var hopCount: UInt8        // 1B (+1 per Steward, max 4)
+    var finderZone: UInt8      // 1B stamped once by Hop-1 Steward
+    var finderRSSI: Int8       // 1B signed RSSI at Hop-1 Steward
+    let version: UInt8 = 1     // 1B (+ 2B reserved = 16B total)
+}</code></pre>
+        </div>
+      </div>
+
+      <!-- Guardrails & Info.plist -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-3">
+          <h3 class="text-sm font-semibold">Critical iOS &amp; Free Apple ID Guardrails</h3>
+          <div id="guardrails-list" class="space-y-2.5 text-xs"></div>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-3">
+          <h3 class="text-sm font-semibold">Required <code class="font-mono text-[var(--code-foreground)]">Info.plist</code> Keys</h3>
+          <div class="space-y-2 text-xs">
+            <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-2.5">
+              <div class="font-mono font-semibold text-[var(--code-foreground)]">NSBluetoothAlwaysUsageDescription</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">iOS — Required for CoreBluetooth beacon, Steward relay, and Medic radar.</div>
+            </div>
+            <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-2.5">
+              <div class="font-mono font-semibold text-[var(--code-foreground)]">UIBackgroundModes</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">iOS — <code>bluetooth-peripheral</code> (locked attendee beacon) + <code>bluetooth-central</code>.</div>
+            </div>
+            <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-2.5">
+              <div class="font-mono font-semibold text-[var(--code-foreground)]">NSNearbyInteractionUsageDescription</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">iOS (+ watchOS if Spike F) — Required for UWB <code>NISession</code>.</div>
+            </div>
+            <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-2.5">
+              <div class="font-mono font-semibold text-[var(--code-foreground)]">WKRunsIndependentlyOfCompanionApp = NO</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">watchOS — Paired iPhone always acts as the BLE beacon. (Multipeer Bonjour keys removed.)</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const nodeDetails = {
+      htmlDeck: {
+        badge: "Presentation Laptop",
+        title: "HTML Slide Deck + Coldplay <video>",
+        framework: "HTML5 <video> · Local WS / 1-Tap",
+        desc: "Runs offline on the projector laptop. Plays the Coldplay crowd-lighting video and syncs ShowCues to the Attendee iPhone/Watch via local hotspot WebSocket or matching 1-tap timestamps.",
+        inputs: "Presenter keyboard navigation & <video> currentTime",
+        outputs: "ShowCue JSON events to PresentationBridgeService"
+      },
+      concertTab: {
+        badge: "watchOS View (2D Fitness Paging)",
+        title: "ConcertTabView (Visuals ↕ Now Playing · ⇠ SOS)",
+        framework: "SwiftUI (Horizontal TabView + .verticalPage)",
+        desc: "Exact Apple Fitness/Workout-app navigation: starts on the main vertical stack (Digital Crown / swipe up-down between buttonless AmbientVisualPage and NowPlayingPage with 1-tap Save Song). Swipe left to reveal SOSHoldView.",
+        inputs: "currentCue from WatchConnectivityManager; isLuminanceReduced",
+        outputs: "Save Song tap, Poll response, horizontal swipe to SOSHoldView"
+      },
+      watchConn: {
+        badge: "watchOS Service",
+        title: "WatchConnectivityManager",
+        framework: "WatchConnectivity (WCSession)",
+        desc: "Watch-side ObservableObject service. Receives ShowCues from iPhone and sends SOS triggers/cancels and Save Song taps back (waking the locked Attendee iPhone via sendMessage).",
+        inputs: "WCSession messages/context from iPhone; SOSHoldView & ConcertTabView actions",
+        outputs: "@Published currentCue, sosState; wakes locked Attendee iPhone on SOS"
+      },
+      hapticService: {
+        badge: "watchOS Service",
+        title: "HapticService",
+        framework: "WatchKit · UserNotifications",
+        desc: "Plays crisp Taptic Engine cues on chorus drops and 3s SOS hold when wrist is up, and schedules standard local notifications when wrist is down (AOD).",
+        inputs: "ShowCue hapticDrop flags, SOS hold ticks",
+        outputs: "WKInterfaceDevice.play(...) or UNUserNotificationCenter alerts"
+      },
+      sosHold: {
+        badge: "watchOS View (Left Page)",
+        title: "SOSHoldView",
+        framework: "SwiftUI · WatchKit Haptics",
+        desc: "Accessed by swiping left from ConcertTabView. Runs the 3-second hold ring → 5-second cancel stop window → Active Red SOS screen with persistent 'I'm OK' cancel button.",
+        inputs: "Touch hold gesture, cancel tap, remote sync from WatchConnectivityManager",
+        outputs: "triggerSOS() and cancelSOS() calls to WatchConnectivityManager"
+      },
+      showServices: {
+        badge: "iOS Services & View",
+        title: "PresentationBridgeService & ShowTimelineEngine",
+        framework: "URLSessionWebSocketTask · Combine",
+        desc: "PresentationBridgeService listens to the HTML Coldplay deck over hotspot WebSocket; ShowTimelineEngine holds the exact same video timestamps as a 1-tap offline backup. Exposed on AttendeeView alongside PhoneSOSButton.",
+        inputs: "HTML deck WS frames or AttendeeView Start/Pause/Next Cue/Drop taps",
+        outputs: "ShowCue updates into AppCoordinator"
+      },
+      appCoordinator: {
+        badge: "iOS Core Brain",
+        title: "AppCoordinator (@MainActor ObservableObject)",
+        framework: "SwiftUI · Combine · UserNotifications",
+        desc: "Single source of truth on iOS. Owns AppRole, currentCue, sosState, activeIncidents, and savedSongs. Wires all services together cleanly without circular dependencies and posts the standard '.active' local notification ('Medic is close — tap') when medicToken arrives.",
+        inputs: "WatchSyncService, PhoneSOSButton, BLE service callbacks, ShowCues, Role Switcher",
+        outputs: "@Published UI state; starts/stops SOSBeaconService, StewardRelayService, MedicScannerService, UWBFinderService"
+      },
+      watchSync: {
+        badge: "iOS Service",
+        title: "WatchSyncService",
+        framework: "WatchConnectivity (WCSession)",
+        desc: "Receives Watch SOS triggers even when the iPhone is locked (waking the app in background), pushes ShowCues via sendMessage + updateApplicationContext, and mirrors phone-triggered SOS back to the Watch.",
+        inputs: "WCSession payloads from Watch; ShowCue & SOS state from AppCoordinator",
+        outputs: "Callbacks into AppCoordinator; WCSession updates to Watch"
+      },
+      sosBeacon: {
+        badge: "iOS CoreBluetooth Peripheral",
+        title: "SOSBeaconService",
+        framework: "CoreBluetooth (CBPeripheralManager)",
+        desc: "Runs on the Attendee iPhone even while locked in a pocket (bluetooth-peripheral). Advertises SOS_ORIGIN and serves the 16-byte SOSPacket, Attendee niToken, and writable medicToken GATT characteristics.",
+        inputs: "startBeacon(packet) / cancelBeacon() from AppCoordinator; GATT reads & medicToken writes",
+        outputs: "BLE SOS_ORIGIN ads, GATT notify on cancel (30s linger), medicToken callback to AppCoordinator"
+      },
+      uwbAttendee: {
+        badge: "iOS UWB Service",
+        title: "UWBFinderService (Attendee)",
+        framework: "NearbyInteraction (NISession)",
+        desc: "Starts peer-to-peer NISession when Attendee taps the 'Medic is close' notification (bringing the app foreground) and runs ranging with the Medic's archived NIDiscoveryToken.",
+        inputs: "Medic's NIDiscoveryToken (from GATT medicToken write) + foreground tap",
+        outputs: "Attendee's NIDiscoveryToken (served via GATT niToken) & live UWB ranging"
+      },
+      stewardView: {
+        badge: "iOS View (Steward Device)",
+        title: "StewardView (Foreground Relay)",
+        framework: "SwiftUI",
+        desc: "Displayed on the Steward's screen-on iPhone. Shows active scanning status, Zone tag, and a live list of relayed SOS packets ('Relayed SOS · hop 1', RSSI, and Cancelled state).",
+        inputs: "@Published relayedPackets from StewardRelayService",
+        outputs: "Visual proof for judges that the Steward bridged Attendee → Medic"
+      },
+      stewardRelay: {
+        badge: "iOS BLE Central + Peripheral",
+        title: "StewardRelayService",
+        framework: "CoreBluetooth (CBCentralManager + CBPeripheralManager)",
+        desc: "Scans foreground for SOS_ORIGIN and SOS_RELAY, applies random 0–500ms backoff, connects to read the 16B packet, dedupes/stamps finderZone + finderRSSI (hopCount+1, max 4), and re-advertises SOS_RELAY.",
+        inputs: "Nearby BLE SOS_ORIGIN / SOS_RELAY advertisements",
+        outputs: "Updated 16B SOSPacket on SOS_RELAY; @Published relayedPackets to StewardView"
+      },
+      medicView: {
+        badge: "iOS View (Medic Device)",
+        title: "MedicView (Floorplan & Relay-Only Toggle)",
+        framework: "SwiftUI Canvas",
+        desc: "Projected on stage during the demo. Displays the venue floorplan with an immediate Red pin ('near Steward · Zone Pit B · hop 1') + alert sound, plus a 'Relay-Only Mode' toggle to prove Steward relaying live.",
+        inputs: "@Published activeIncidents from AppCoordinator / MedicScannerService",
+        outputs: "Tap 'Find' to transition into RadarView & UWBCompassView"
+      },
+      medicFinderViews: {
+        badge: "iOS Views (Medic Last-Meter)",
+        title: "RadarView & UWBCompassView",
+        framework: "SwiftUI · simd",
+        desc: "RadarView shows a smooth EMA-filtered BLE RSSI Hot/Cold meter (works while Attendee phone is locked!). Once within ~10m and GATT tokens swap, UWBCompassView shows the Find My–style UWB arrow + live distance (6.4m → 0.4m).",
+        inputs: "smoothedRSSI from MedicScannerService; distance & direction from UWBFinderService",
+        outputs: "Visual last-meter guidance to the exact person in the crowd"
+      },
+      medicScanner: {
+        badge: "iOS BLE Central",
+        title: "MedicScannerService",
+        framework: "CoreBluetooth (CBCentralManager)",
+        desc: "Scans SOS_RELAY (and SOS_ORIGIN unless Relay-Only is enabled) to publish Red incidents. In Find mode, scans SOS_ORIGIN with AllowDuplicates + EMA RSSI smoothing for RadarView, and connects <10m to swap GATT NI tokens.",
+        inputs: "BLE ads from Steward (SOS_RELAY) & Attendee (SOS_ORIGIN); relayOnlyMode toggle",
+        outputs: "@Published incidents, smoothedRSSI; passes Attendee niToken to AppCoordinator → UWBFinderService"
+      },
+      uwbMedic: {
+        badge: "iOS UWB Service",
+        title: "UWBFinderService (Medic)",
+        framework: "NearbyInteraction (NISession) · simd",
+        desc: "Generates Medic's NIDiscoveryToken (written to Attendee's GATT medicToken), runs NINearbyPeerConfiguration with Attendee's niToken, and publishes live distance (m) + 3D direction vector to UWBCompassView.",
+        inputs: "Attendee niToken read over GATT",
+        outputs: "@Published distance: Float? and direction: simd_float3?"
+      }
+    };
+
+    const iosServices = [
+      {
+        name: "AppCoordinator",
+        framework: "SwiftUI · Combine (@MainActor)",
+        role: "Central Reactive Brain",
+        state: "role, currentCue, sosState, activeIncidents, savedSongs",
+        responsibilities: [
+          "Single source of truth injected via @EnvironmentObject into all Views.",
+          "Owns & wires BLE, UWB, WatchSync, and Show services without circular references.",
+          "Posts standard `.active` local notification ('Medic is close — tap') when medicToken arrives."
+        ],
+        guardrail: "Keeps service-based architecture flat, readable, and easy to debug in 24h."
+      },
+      {
+        name: "SOSBeaconService",
+        framework: "CoreBluetooth (CBPeripheralManager)",
+        role: "Locked-Phone Attendee BLE Beacon",
+        state: "isAdvertising: Bool, lastReadAt: Date?",
+        responsibilities: [
+          "Advertises SOS_ORIGIN UUID while Attendee iPhone is locked in a pocket.",
+          "Serves 16-byte `packet` and `niToken` characteristics; accepts `medicToken` writes.",
+          "Sends GATT notify on 'I'm OK' cancel and lingers 30s so Stewards propagate the cancel."
+        ],
+        guardrail: "Uses `UIBackgroundModes = bluetooth-peripheral` — works reliably while locked."
+      },
+      {
+        name: "StewardRelayService",
+        framework: "CoreBluetooth (Central + Peripheral)",
+        role: "Foreground Steward Finder/Relay",
+        state: "relayedPackets: [SOSPacket], isScanning: Bool",
+        responsibilities: [
+          "Scans foreground for SOS_ORIGIN (overflow-area compatible) and SOS_RELAY.",
+          "Applies 0–500ms random backoff, connects, reads 16B packet, disconnects.",
+          "Dedupes by sosID, stamps finderZone/RSSI once, increments hopCount (max 4), advertises SOS_RELAY."
+        ],
+        guardrail: "Random backoff + short connection timeout prevents Steward pile-ups."
+      },
+      {
+        name: "MedicScannerService",
+        framework: "CoreBluetooth (CBCentralManager)",
+        role: "Medic Scanner, RSSI Radar & GATT Swap",
+        state: "incidents: [Incident], smoothedRSSI: Double?, relayOnlyMode: Bool",
+        responsibilities: [
+          "Scans SOS_RELAY (and SOS_ORIGIN unless Relay-Only is toggled) to merge Red incidents (cancel always wins).",
+          "In Find mode, scans SOS_ORIGIN with AllowDuplicates + EMA RSSI smoothing for RadarView.",
+          "Within ~10m, connects to SOS_ORIGIN to write medicToken and read Attendee niToken."
+        ],
+        guardrail: "Simple protocol interface lets UI work with mock data when testing without radios."
+      },
+      {
+        name: "UWBFinderService",
+        framework: "NearbyInteraction · simd",
+        role: "Last-Meter UWB Arrow & Distance",
+        state: "distance: Float?, direction: simd_float3?, isRanging: Bool",
+        responsibilities: [
+          "Creates NISession and archives NIDiscoveryToken for BLE GATT exchange.",
+          "Runs NINearbyPeerConfiguration once Attendee taps notification to foreground app.",
+          "Publishes live distance (m) and 3D direction vector on @MainActor."
+        ],
+        guardrail: "Gracefully falls back to RadarView if Attendee hasn't tapped or direction == nil."
+      },
+      {
+        name: "WatchSyncService",
+        framework: "WatchConnectivity (WCSession)",
+        role: "iPhone ↔ Apple Watch Bridge",
+        state: "isReachable: Bool, isPaired: Bool",
+        responsibilities: [
+          "Wakes locked Attendee iPhone when Watch sends SOS trigger via sendMessage.",
+          "Pushes ShowCues using sendMessage + updateApplicationContext dual-channel sync.",
+          "Mirrors phone-triggered SOS / 'I'm OK' cancel back to the Watch."
+        ],
+        guardrail: "Dual-channel delivery prevents dropped cues when the Watch screen is asleep."
+      },
+      {
+        name: "ShowTimelineEngine",
+        framework: "Combine (Timer.publish)",
+        role: "Scripted FOH Show Fallback",
+        state: "isPlaying: Bool, currentCueIndex: Int",
+        responsibilities: [
+          "Runs timestamp-matched Show Pack cues aligned with the Coldplay clip (Attendee → its own Watch).",
+          "Provides Pause/Resume, Next Cue, and Trigger Drop judge-proof overrides.",
+          "Acts as instant 1-tap stage backup if hotspot WebSocket isn't used."
+        ],
+        guardrail: "Zero external clock drift; manual jump buttons rescue any pitch pacing change."
+      },
+      {
+        name: "PresentationBridgeService",
+        framework: "Foundation (URLSessionWebSocketTask)",
+        role: "HTML Deck Video Sync Client",
+        state: "isConnected: Bool, serverURL: String",
+        responsibilities: [
+          "Connects over Personal Hotspot to the laptop's local WebSocket server.",
+          "Receives live ShowCue triggers directly from the HTML <video> timeupdate.",
+          "Zero third-party networking libraries required."
+        ],
+        guardrail: "Cleanly optional — ShowTimelineEngine takes over seamlessly if disconnected."
+      }
+    ];
+
+    const watchServices = [
+      {
+        name: "WatchConnectivityManager",
+        framework: "WatchConnectivity (WCSession)",
+        role: "Watch-Side ObservableObject Hub",
+        state: "currentCue: ShowCue, sosState: SOSState",
+        responsibilities: [
+          "Receives ShowCues from iPhone and drives ConcertTabView immediately.",
+          "Sends SOS triggers, 'I'm OK' cancels, and 1-tap Save Song events to wake/update the iPhone.",
+          "Mirrors phone-triggered SOS state via applicationContext."
+        ],
+        guardrail: "Uses transferUserInfo fallback if iPhone is temporarily unreachable."
+      },
+      {
+        name: "HapticService",
+        framework: "WatchKit · UserNotifications",
+        role: "Active & AOD Tactile Feedback",
+        state: "hapticsEnabled: Bool",
+        responsibilities: [
+          "Plays escalating Taptic clicks on 3s SOS hold and crisp bursts on chorus drops.",
+          "Schedules standard local notifications for wrist-down (AOD) buzzes.",
+          "Respects user Haptics On/Off toggle."
+        ],
+        guardrail: "Never abuses HKWorkoutSession; 100% compliant with watchOS AOD rules."
+      }
+    ];
+
+    const iosViews = [
+      {
+        name: "RootView",
+        role: "All Roles (App Shell)",
+        observes: "AppCoordinator",
+        elements: [
+          "Top Segmented Role Switcher: Attendee / Steward / Medic + 1-tap Demo Reset.",
+          "Live status pills: BLE State, Watch Connected, UWB Ready + toggleable Debug strip.",
+          "Switches body cleanly between AttendeeView, StewardView, and MedicView."
+        ]
+      },
+      {
+        name: "AttendeeView",
+        role: "Attendee Device",
+        observes: "AppCoordinator, ShowTimelineEngine, PresentationBridgeService",
+        elements: [
+          "PhoneSOSButton: same 3s hold → 5s stop window → 'I'm OK' flow (supports phone-only users).",
+          "Show Mode controls: WebSocket status, Start/Pause, Next Cue, Trigger Drop.",
+          "Saved Songs list (UserDefaults) populated live by 1-tap Watch saves."
+        ]
+      },
+      {
+        name: "StewardView",
+        role: "Steward Device (Foreground Relay)",
+        observes: "StewardRelayService",
+        elements: [
+          "Held screen-on by teammate ~5m from Attendee.",
+          "Shows active scanning status, Zone tag, and live 'Relayed SOS · hop 1' cards with RSSI & Cancelled badge."
+        ]
+      },
+      {
+        name: "MedicView",
+        role: "Medic Device (Projected)",
+        observes: "AppCoordinator, MedicScannerService",
+        elements: [
+          "Relay-Only Mode toggle (ignores direct SOS_ORIGIN until Find is tapped — proves Steward relay live!).",
+          "Venue Floorplan Canvas with pulsing Red pin ('near Steward · Zone Pit B · hop 1') + alert sound.",
+          "Updates to 'Cancelled by attendee' on 'I'm OK'; 'Find' button opens RadarView / UWBCompassView."
+        ]
+      },
+      {
+        name: "RadarView & UWBCompassView",
+        role: "Medic Device (Last Meters)",
+        observes: "MedicScannerService, UWBFinderService",
+        elements: [
+          "RadarView: smooth EMA-filtered BLE RSSI Hot/Cold meter that reacts while the Attendee phone is locked.",
+          "UWBCompassView: Find My–style directional arrow (atan2(x, -z)) + live distance (6.4m → 0.4m) after Attendee taps prompt.",
+          "Graceful 'Sweep phone slowly' hint when direction == nil."
+        ]
+      }
+    ];
+
+    const watchViews = [
+      {
+        name: "ConcertTabView (Fitness 2D Layout)",
+        role: "Primary Watch Container",
+        observes: "WatchConnectivityManager, @Environment(\\.isLuminanceReduced)",
+        elements: [
+          "Outer horizontal TabView (starts on page 1): swipe left to reveal SOSHoldView (exact Workout app controls gesture).",
+          "Main vertical TabView (.verticalPage — Digital Crown or swipe up/down):",
+          "  • Tab 1 — AmbientVisualPage: 100% buttonless, edge-to-edge Show Pack artwork & visuals (minimal dark ring in AOD; 60 Hz wrist up).",
+          "  • Tab 2 — NowPlayingPage: Current song title, artist, and large 1-tap 'Save to Library' button with haptic checkmark."
+        ]
+      },
+      {
+        name: "SOSHoldView",
+        role: "Left Horizontal Page (SOS Flow)",
+        observes: "WatchConnectivityManager, HapticService",
+        elements: [
+          "3-second press-and-hold circular ring with escalating haptics (release early = nothing sent).",
+          "5-second Cancel stop window (demonstrates false-alarm prevention live).",
+          "Active Red SOS pulsing screen with persistent 'I'm OK' cancel button (syncs two-way with Phone)."
+        ]
+      },
+      {
+        name: "PollSheetView",
+        role: "Nice-to-Have Overlay",
+        observes: "WatchConnectivityManager",
+        elements: [
+          "2-button live crowd poll sheet triggered on Show Pack cue.",
+          "Instant confirmation haptic and auto-dismiss back to ConcertTabView."
+        ]
+      }
+    ];
+
+    const guardrails = [
+      {
+        title: "Free Apple ID: Use Standard .active Local Notifications",
+        detail: "Skip the paid 'Time Sensitive Notifications' capability. Standard `.active` local notifications still wake the lock screen & mirror to the Watch for 'Medic is close — tap'."
+      },
+      {
+        title: "Skip Spike E (Live Activity for Background UWB)",
+        detail: "Live Activities do not keep iPhone↔iPhone peer NISession running while locked. Rely on BLE RSSI Hot/Cold Radar (works locked) + 1-tap notification to launch UWB."
+      },
+      {
+        title: "Steward Phone Must Stay Foreground",
+        detail: "iOS background BLE overflow-area advertisements are reliably discovered only by foreground scanners. Keep Steward & Medic screens on (Auto-Lock: Never) during the demo."
+      },
+      {
+        title: "Keep It Service-Based (No SPM/Reducer Overhead)",
+        detail: "1 Xcode project with a shared `Shared/` folder and flat ObservableObject Services wired by AppCoordinator — fast to learn for Swift newcomers and easy to debug in 24h."
+      },
+      {
+        title: "HTML Presentation Sync Safety",
+        detail: "Run the Coldplay <video> offline on the projector laptop; sync PresentationBridgeService over hotspot WebSocket with ShowTimelineEngine as a 1-tap timestamp backup."
+      }
+    ];
+
+    function renderCards(list, containerId, isView = false) {
+      const el = document.getElementById(containerId);
+      el.innerHTML = list.map(item => isView ? `
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <h3 class="text-sm font-semibold font-mono">${item.name}</h3>
+            <span class="text-xs px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] shrink-0">${item.role}</span>
+          </div>
+          <div class="text-xs bg-[var(--background)] border border-[var(--card-border)] rounded-md px-2.5 py-1.5 font-mono text-[var(--code-foreground)]">
+            Observes: ${item.observes}
+          </div>
+          <ul class="text-xs text-[var(--muted-foreground)] list-disc pl-4 space-y-1">
+            ${item.elements.map(e => `<li>${e}</li>`).join("")}
+          </ul>
+        </article>
+      ` : `
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col justify-between gap-3">
+          <div class="space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-semibold font-mono">${item.name}</h3>
+                <div class="text-xs text-[var(--muted-foreground)]">${item.role}</div>
+              </div>
+              <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] shrink-0">${item.framework}</span>
+            </div>
+            <div class="text-xs bg-[var(--background)] border border-[var(--card-border)] rounded-md px-2.5 py-1.5 font-mono text-[var(--code-foreground)]">
+              @Published: ${item.state}
+            </div>
+            <ul class="text-xs text-[var(--muted-foreground)] list-disc pl-4 space-y-1">
+              ${item.responsibilities.map(r => `<li>${r}</li>`).join("")}
+            </ul>
+          </div>
+          <div class="text-xs pt-2 border-t border-[var(--card-border)]">
+            <span class="font-semibold text-[var(--success)]">Guardrail:</span>
+            <span class="text-[var(--muted-foreground)]">${item.guardrail}</span>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    renderCards(iosServices, "ios-services-grid");
+    renderCards(watchServices, "watch-services-grid");
+    renderCards(iosViews, "ios-views-grid", true);
+    renderCards(watchViews, "watch-views-grid", true);
+
+    document.getElementById("guardrails-list").innerHTML = guardrails.map(g => `
+      <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-3 space-y-1">
+        <div class="font-semibold text-[var(--foreground)]">${g.title}</div>
+        <div class="text-[var(--muted-foreground)]">${g.detail}</div>
+      </div>
+    `).join("");
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        document.querySelectorAll(".tab-panel").forEach(p => {
+          p.classList.toggle("hidden", p.id !== `tab-${target}`);
+        });
+      });
+    });
+
+    // Flow Filter
+    document.querySelectorAll(".flow-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const flow = btn.dataset.flow;
+        document.querySelectorAll(".flow-btn").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+        document.querySelectorAll(".flow-node, .flow-edge").forEach(el => {
+          if (flow === "all") {
+            el.classList.remove("dimmed");
+            el.classList.add("highlighted");
+          } else {
+            const flows = (el.dataset.flows || "").split(" ");
+            const match = flows.includes(flow);
+            el.classList.toggle("dimmed", !match);
+            el.classList.toggle("highlighted", match);
+          }
+        });
+      });
+    });
+
+    // Node Click Inspector
+    document.querySelectorAll(".flow-node").forEach(node => {
+      node.addEventListener("click", () => {
+        const key = node.dataset.node;
+        const info = nodeDetails[key];
+        if (!info) return;
+        document.getElementById("insp-badge").textContent = info.badge;
+        document.getElementById("insp-title").textContent = info.title;
+        document.getElementById("insp-framework").textContent = info.framework;
+        document.getElementById("insp-desc").textContent = info.desc;
+        document.getElementById("insp-in").textContent = info.inputs;
+        document.getElementById("insp-out").textContent = info.outputs;
+      });
+    });
+  </script>
+</body>
+</html>
