@@ -1,10 +1,16 @@
 import SwiftUI
 
 /// Medic screen: a card with the live finder (tap for full screen) and the zones that have an SOS.
-/// Relay-only moved to the demo menu in `RootView`.
+/// (The old Relay-only switch was removed: the Medic always hears SOS phones directly and relays them.)
 struct MedicView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @State private var showingFullFinder = false
+    /// BLE / Watch / UWB line, drawn at the top of the scroll content so it scrolls with the rest.
+    let statusPills: [StatusPill]
+
+    init(statusPills: [StatusPill] = []) {
+        self.statusPills = statusPills
+    }
 
     private var alerting: [Incident] {
         coordinator.incidents.filter { IncidentPresentation(incident: $0).isAlerting }
@@ -17,6 +23,9 @@ struct MedicView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if !statusPills.isEmpty {
+                    StatusPillRow(pills: statusPills)
+                }
                 finderCard
                 incidentSection("Zones with emergencies", incidents: alerting, emptyText: "No active SOS")
                 if !cancelled.isEmpty {
@@ -24,7 +33,8 @@ struct MedicView: View {
                 }
             }
             .padding(.horizontal)
-            .padding(.vertical, 12)
+            .padding(.top, statusPills.isEmpty ? 12 : 0)
+            .padding(.bottom, 12)
             .animation(.spring(response: 0.5, dampingFraction: 0.9), value: coordinator.isFinding)
             .animation(.spring(response: 0.5, dampingFraction: 0.9), value: coordinator.incidents.map(\.id))
         }
@@ -52,7 +62,10 @@ struct MedicView: View {
                                 .frame(width: 32, height: 32)
                                 .background(Color.white.opacity(0.14), in: Circle())
                         }
-                        FinderReadout(proximity: coordinator.proximity, reading: coordinator.uwbReading, compact: true)
+                        FinderReadout(
+                            proximity: coordinator.proximity, reading: coordinator.uwbReading,
+                            coaching: coordinator.uwbCoaching, compact: true
+                        )
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity)
@@ -171,12 +184,13 @@ private struct IncidentRow: View {
 struct FinderReadout: View {
     let proximity: ProximityLevel
     let reading: UWBReading?
+    var coaching: UWBCoaching? = nil
     var compact: Bool = false
 
     var body: some View {
         ZStack {
             if reading != nil {
-                UWBCompassView(reading: reading, compact: compact)
+                UWBCompassView(reading: reading, compact: compact, coaching: coaching)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else {
                 RadarView(level: proximity, compact: compact)
@@ -214,7 +228,7 @@ struct FullScreenFinder: View {
             zoneChips
                 .padding(.top, 16)
             Spacer(minLength: 16)
-            FinderReadout(proximity: coordinator.proximity, reading: coordinator.uwbReading)
+            FinderReadout(proximity: coordinator.proximity, reading: coordinator.uwbReading, coaching: coordinator.uwbCoaching)
                 .padding(.horizontal, 24)
             Spacer(minLength: 16)
         }

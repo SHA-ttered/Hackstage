@@ -47,7 +47,7 @@ struct Song: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct ShowScene: Codable, Equatable, Identifiable, Sendable {
-    enum Style: String, Codable, Sendable { case flood, pulse, wave }
+    enum Style: String, Codable, Sendable { case flood, pulse, wave, blackout }
 
     let id: String
     let name: String

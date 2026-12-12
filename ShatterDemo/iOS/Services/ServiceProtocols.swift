@@ -19,6 +19,10 @@ protocol SOSBeaconing: AnyObject {
 protocol StewardRelaying: AnyObject {
     var onRelay: ((SOSPacket) -> Void)? { get set }
     func start(zone: UInt8, name: String)
+    /// Medic mode: advertises as a relay but does no scanning of its own; packets come in through `forward(_:)`.
+    func startForwarding(zone: UInt8, name: String)
+    /// Relays a packet the Medic scanner read, with the same rules as a Steward's own reads.
+    func forward(_ report: PacketReport)
     func stop()
 }
 
@@ -41,11 +45,40 @@ protocol MedicScanning: AnyObject {
 protocol UWBFinding: AnyObject {
     var isSupported: Bool { get }
     var onUpdate: ((UWBReading) -> Void)? { get set }
+    /// Camera Assistance coaching: what the user must do before direction is available; nil once it works.
+    var onCoaching: ((UWBCoaching?) -> Void)? { get set }
     /// The archived local `NIDiscoveryToken`, or nil when UWB is unsupported.
     func localToken() -> Data?
     /// Starts ranging with the peer's archived token. Returns false if unsupported or the token is invalid.
     @discardableResult func run(peerToken: Data) -> Bool
     func stop()
+}
+
+/// What Camera Assistance needs from the medic before UWB can give a direction
+/// (from `NIAlgorithmConvergenceStatus.notConverged` reasons).
+enum UWBCoaching: Equatable, Sendable {
+    case moreLight
+    case sideToSide
+    case upAndDown
+    case moveAround
+
+    /// One instruction at a time, most blocking first: light, then horizontal, vertical, general movement.
+    /// Not converged with no known reason → `.moveAround`.
+    static func from(lighting: Bool, horizontal: Bool, vertical: Bool, movement: Bool) -> UWBCoaching {
+        if lighting { return .moreLight }
+        if horizontal { return .sideToSide }
+        if vertical { return .upAndDown }
+        return .moveAround
+    }
+
+    var text: String {
+        switch self {
+        case .moreLight: "Need more light"
+        case .sideToSide: "Move your phone side to side"
+        case .upAndDown: "Move your phone up and down"
+        case .moveAround: "Walk a few steps, phone up"
+        }
+    }
 }
 
 /// Phone side of WatchConnectivity (`WatchSyncService`).

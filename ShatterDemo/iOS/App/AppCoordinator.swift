@@ -14,11 +14,14 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var relayedPackets: [SOSPacket] = []
     @Published private(set) var proximity: ProximityLevel = .lost
     @Published private(set) var uwbReading: UWBReading?
+    /// What the medic must do so UWB can give a direction (Camera Assistance); nil when nothing is needed.
+    @Published private(set) var uwbCoaching: UWBCoaching?
     @Published private(set) var isFinding = false
     /// The SOS the medic is finding (nil = any SOS beacon).
     @Published private(set) var findTarget: UInt32?
     @Published private(set) var medicIsNearby = false
-    @Published private(set) var relayOnlyMode = true
+    /// Off by default: the Medic hears SOS phones directly as well as Stewards.
+    @Published private(set) var relayOnlyMode = false
     @Published private(set) var currentCue: ShowCue?
     @Published private(set) var savedSongIDs: [Int] = []
     @Published private(set) var lastPollVote: (pollID: Int, option: Int)?
@@ -34,6 +37,11 @@ final class AppCoordinator: ObservableObject {
     private let defaults: UserDefaults
     private let idGenerator: () -> UInt32
     private let clock: () -> Date
+    /// Whether the app is on screen. Then a medic token starts UWB at once, without the "Medic is close"
+    /// tap, so ranging and the camera calibration start while the medic is still walking over.
+    private let isAppActive: @MainActor () -> Bool
+    /// The medic token UWB was last started with, so a repeated token write doesn't restart ranging.
+    private var autoRunToken: Data?
     private var activePacket: SOSPacket?
     private var medicToken: Data?
     private var rssiFilter = RSSIFilter()
@@ -47,7 +55,8 @@ final class AppCoordinator: ObservableObject {
         notifier: LocalNotifying,
         defaults: UserDefaults = .standard,
         idGenerator: @escaping () -> UInt32 = { UInt32.random(in: 1...UInt32.max) },
-        clock: @escaping () -> Date = Date.init
+        clock: @escaping () -> Date = Date.init,
+        isAppActive: @escaping @MainActor () -> Bool = { false }
     ) {
         self.beacon = beacon
         self.relay = relay
@@ -58,6 +67,7 @@ final class AppCoordinator: ObservableObject {
         self.defaults = defaults
         self.idGenerator = idGenerator
         self.clock = clock
+        self.isAppActive = isAppActive
         savedSongIDs = defaults.array(forKey: Self.savedSongsKey) as? [Int] ?? []
         wireServices()
     }
@@ -68,16 +78,19 @@ final class AppCoordinator: ObservableObject {
         scanner.onReport = { [weak self] report in
             guard let self else { return }
             incidents = RelayRules.merge(incidents, report)
+            if role == .medic { relay.forward(report) }
         }
         scanner.onRSSI = { [weak self] rssi in self?.updateProximity(rssi) }
         scanner.onAttendeeToken = { [weak self] token in self?.uwb.run(peerToken: token) }
         uwb.onUpdate = { [weak self] reading in self?.uwbReading = reading }
+        uwb.onCoaching = { [weak self] coaching in self?.uwbCoaching = coaching }
         watch.onMessage = { [weak self] message in self?.receive(message) }
     }
 
     /// Stops every radio, then starts the ones the role needs:
     /// attendee → nothing (beacon starts on SOS); steward → `relay.start(zone:name: "Steward <zoneID>")`;
-    /// medic → `scanner.start(relayOnly:)`.
+    /// medic → `scanner.start(relayOnly:)` + `relay.startForwarding(zone:name: "Medic")`, so the Medic
+    /// also relays every SOS its scanner hears.
     func select(role: AppRole) {
         stopAllRadios()
         self.role = role
@@ -88,6 +101,7 @@ final class AppCoordinator: ObservableObject {
             relay.start(zone: zoneID, name: "Steward \(zoneID)")
         case .medic:
             scanner.start(relayOnly: relayOnlyMode)
+            relay.startForwarding(zone: zoneID, name: "Medic")
         }
     }
 
@@ -236,11 +250,19 @@ final class AppCoordinator: ObservableObject {
 
     private func medicArrived(token: Data) {
         medicToken = token
-        medicIsNearby = true
-        notifier.postMedicNearby()
         if case .active(let sosID) = sosState {
             watch.send(.medicNearby(sosID: sosID))
         }
+        if isAppActive() {
+            // On screen: no tap needed. Start UWB now, once per token.
+            medicIsNearby = false
+            guard autoRunToken != token else { return }
+            autoRunToken = token
+            uwb.run(peerToken: token)
+            return
+        }
+        medicIsNearby = true
+        notifier.postMedicNearby()
     }
 
     private func upsertRelayed(_ packet: SOSPacket) {
@@ -253,11 +275,12 @@ final class AppCoordinator: ObservableObject {
 
     private func updateProximity(_ rssi: Double) {
         rssiFilter = rssiFilter.adding(rssi)
-        proximity = ProximityLevel.level(forRSSI: rssiFilter.value)
+        proximity = ProximityLevel.level(forRSSI: rssiFilter.value, previous: proximity)
     }
 
     private func clearFindState() {
         uwbReading = nil
+        uwbCoaching = nil
         proximity = .lost
         rssiFilter = RSSIFilter()
     }
@@ -275,6 +298,7 @@ final class AppCoordinator: ObservableObject {
         sosState = .idle
         activePacket = nil
         medicToken = nil
+        autoRunToken = nil
         medicIsNearby = false
         showCancelledBanner = false
         incidents = []

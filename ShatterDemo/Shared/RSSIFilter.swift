@@ -30,6 +30,20 @@ enum ProximityLevel: Int, Comparable, CaseIterable, Sendable {
         return .onTop
     }
 
+    /// Like `level(forRSSI:)`, but sticky: leaving `previous` needs the RSSI to be `margin` dB past the
+    /// boundary, so a signal hovering on a boundary doesn't flip between two levels. Losing the signal
+    /// (nil) and the first reading (from `.lost`) apply at once.
+    static func level(forRSSI rssi: Double?, previous: ProximityLevel, margin: Double = 4) -> ProximityLevel {
+        let raw = level(forRSSI: rssi)
+        guard let rssi, previous != .lost, raw != previous else { return raw }
+        if raw > previous {
+            let confirmed = level(forRSSI: rssi - margin)
+            return confirmed > previous ? confirmed : previous
+        }
+        let confirmed = level(forRSSI: rssi + margin)
+        return confirmed < previous ? confirmed : previous
+    }
+
     /// "Searching…", "Cold", "Warm", "Hot", "Right here".
     var label: String {
         switch self {

@@ -5,8 +5,11 @@ import CoreBluetooth
 /// and swaps UWB tokens over GATT once the attendee is close.
 @MainActor
 final class MedicScannerService: NSObject, MedicScanning {
-    /// Smoothed RSSI at or above which the Medic connects to swap UWB tokens (~10 m).
-    static let tokenSwapRSSI: Double = -75
+    /// Smoothed RSSI at or above which the Medic connects to swap UWB tokens: as soon as it's "warm",
+    /// so UWB is already running by the time the medic is close (it only reports once in range).
+    static let tokenSwapRSSI: Double = -85
+    /// Wait before trying the token swap again after an attempt that didn't complete.
+    static let swapRetryInterval: TimeInterval = 3
     /// Minimum gap between two reads of the same advertiser.
     static let rereadInterval: TimeInterval = 2
 
@@ -19,7 +22,12 @@ final class MedicScannerService: NSObject, MedicScanning {
     private var isFinding = false
     private var medicToken: Data?
     private var radarFilter = RSSIFilter()
-    private var tokensSwapped = false
+    /// The swap is done only once the attendee's token was read AND the attendee accepted ours;
+    /// until then it is retried every `swapRetryInterval`.
+    private var attendeeTokenDelivered = false
+    private var medicTokenWritten = false
+    private var lastSwapAttempt: Date?
+    private var tokensSwapped: Bool { attendeeTokenDelivered && medicTokenWritten }
     private var lastRead: [UUID: Date] = [:]
     private var lastRSSI: [UUID: Int] = [:]
     private var names: [UUID: String] = [:]
@@ -37,13 +45,17 @@ final class MedicScannerService: NSObject, MedicScanning {
         reader.onRead = { [weak self] peripheral, service, characteristic, value in
             self?.read(value, characteristic: characteristic, from: peripheral, service: service)
         }
+        reader.onWrite = { [weak self] _, characteristic, succeeded in
+            guard succeeded, characteristic == CBUUID(string: GATTProfile.medicTokenCharacteristic) else { return }
+            self?.medicTokenWritten = true
+        }
         rescan()
     }
 
     func startFind(sosID: UInt32?) {
         isFinding = true
         findTarget = sosID
-        tokensSwapped = false
+        resetSwap()
         radarFilter = RSSIFilter()
         rescan()
     }
@@ -56,7 +68,7 @@ final class MedicScannerService: NSObject, MedicScanning {
         reader.stop()
         isFinding = false
         findTarget = nil
-        tokensSwapped = false
+        resetSwap()
         lastRead = [:]
     }
 
@@ -93,6 +105,12 @@ final class MedicScannerService: NSObject, MedicScanning {
         return knownSOSID == target
     }
 
+    /// Whether a new swap attempt may start: never tried, or the last try is `swapRetryInterval` old.
+    static func canRetrySwap(lastAttempt: Date?, now: Date) -> Bool {
+        guard let lastAttempt else { return true }
+        return now.timeIntervalSince(lastAttempt) >= swapRetryInterval
+    }
+
     /// Whether the smoothed radar RSSI is close enough to connect and swap tokens.
     static func shouldSwapTokens(smoothedRSSI: Double?) -> Bool {
         guard let smoothedRSSI else { return false }
@@ -100,6 +118,12 @@ final class MedicScannerService: NSObject, MedicScanning {
     }
 
     // MARK: - Private
+
+    private func resetSwap() {
+        attendeeTokenDelivered = false
+        medicTokenWritten = false
+        lastSwapAttempt = nil
+    }
 
     private func rescan() {
         reader.scan(for: Self.scanServices(relayOnly: relayOnly, finding: isFinding))
@@ -114,8 +138,9 @@ final class MedicScannerService: NSObject, MedicScanning {
             radarFilter = radarFilter.adding(Double(rssi))
             onRSSI?(Double(rssi))
             if !tokensSwapped, let medicToken, Self.shouldSwapTokens(smoothedRSSI: radarFilter.value),
+               Self.canRetrySwap(lastAttempt: lastSwapAttempt, now: Date()),
                !reader.isConnecting(peripheral) {
-                tokensSwapped = true
+                lastSwapAttempt = Date()
                 lastRead[id] = Date()
                 reader.connect(peripheral, plan: BLEReadPlan(
                     service: service,
@@ -138,6 +163,9 @@ final class MedicScannerService: NSObject, MedicScanning {
 
     private func read(_ value: Data, characteristic: CBUUID, from peripheral: CBPeripheral, service: CBUUID) {
         if characteristic == CBUUID(string: GATTProfile.niTokenCharacteristic) {
+            // Start UWB once per Find; a retry that reads the token again must not restart ranging.
+            guard !attendeeTokenDelivered, !value.isEmpty else { return }
+            attendeeTokenDelivered = true
             onAttendeeToken?(value)
             return
         }

@@ -7,12 +7,14 @@ struct UWBCompassView: View {
     let reading: UWBReading?
     /// Smaller layout for the Medic card; the full-screen finder uses the default.
     var compact: Bool = false
+    /// What the iPhone needs before it can show a direction; replaces "Sweep phone slowly" while there is no heading.
+    var coaching: UWBCoaching? = nil
 
     var body: some View {
         let p = CompassPresentation(reading: reading)
         let arrived = Self.hasArrived(reading)
         let distance = arrived ? "Here" : p.distanceText
-        let direction = Self.directionText(p, arrived: arrived)
+        let direction = Self.directionText(p, arrived: arrived, coaching: reading?.hasHeading == true ? nil : coaching)
         Group {
             if compact {
                 VStack(spacing: 12) {
@@ -87,8 +89,9 @@ struct UWBCompassView: View {
         return distance < CompassPresentation.closeEnoughMeters && reading.hasHeading
     }
 
-    private static func directionText(_ p: CompassPresentation, arrived: Bool) -> String {
+    static func directionText(_ p: CompassPresentation, arrived: Bool, coaching: UWBCoaching? = nil) -> String {
         if arrived { return "You've reached them" }
+        if let coaching { return coaching.text }
         if let hint = p.hint { return hint }
         guard let radians = p.arrowRadians else { return "" }
         var degrees = radians * 180 / .pi

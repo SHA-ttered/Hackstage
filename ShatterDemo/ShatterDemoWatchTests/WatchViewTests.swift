@@ -61,7 +61,9 @@ struct WatchViewTests {
 
     @Test("AmbientVisualPage renders wrist up and wrist down", arguments: [false, true])
     func ambient(reduced: Bool) {
+        let blackoutCue = ShowCue(id: 99, at: 12, songID: 1, sceneID: "pause_blackout", hapticDrop: false, pollID: nil)
         expectRenders(AmbientVisualPage(cue: chorusCue, isLuminanceReduced: reduced))
+        expectRenders(AmbientVisualPage(cue: blackoutCue, isLuminanceReduced: reduced))
         expectRenders(AmbientVisualPage(cue: nil, isLuminanceReduced: reduced))
         let p = AmbientPresentation(cue: chorusCue, isLuminanceReduced: reduced)
         #expect(p.ringOnly == reduced)

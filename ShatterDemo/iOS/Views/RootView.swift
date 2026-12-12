@@ -45,13 +45,17 @@ struct RootView: View {
 
     @ViewBuilder
     private func roleScreen(_ role: AppRole) -> some View {
+        let pills = StatusPill.pills(
+            bluetoothOn: CBManager.authorization != .denied,
+            watchReachable: coordinator.watch.isReachable,
+            uwbSupported: coordinator.uwb.isSupported
+        )
         VStack(alignment: .leading, spacing: 8) {
-            StatusPillRow(pills: StatusPill.pills(
-                bluetoothOn: CBManager.authorization != .denied,
-                watchReachable: coordinator.watch.isReachable,
-                uwbSupported: coordinator.uwb.isSupported
-            ))
-            .padding(.horizontal)
+            // The Medic screen scrolls, so its status line lives inside the scroll view and moves with it.
+            if role != .medic {
+                StatusPillRow(pills: pills)
+                    .padding(.horizontal)
+            }
             switch role {
             case .attendee:
                 AttendeeView(engine: engine, bridge: bridge)
@@ -62,7 +66,7 @@ struct RootView: View {
                 )
                 .padding(.horizontal)
             case .medic:
-                MedicView()
+                MedicView(statusPills: pills)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -94,11 +98,6 @@ struct RootView: View {
             if role == .attendee {
                 Button { showingShowControls = true } label: {
                     Label("Show controls", systemImage: "music.note.list")
-                }
-            }
-            if role == .medic {
-                Toggle(isOn: Binding(get: { coordinator.relayOnlyMode }, set: { coordinator.setRelayOnly($0) })) {
-                    Label("Relay-only (prove the mesh)", systemImage: "point.3.connected.trianglepath.dotted")
                 }
             }
             Divider()

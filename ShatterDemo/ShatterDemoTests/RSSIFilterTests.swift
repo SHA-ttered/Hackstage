@@ -71,6 +71,23 @@ struct ProximityLevelTests {
         #expect(ProximityLevel.level(forRSSI: rssi) == expected)
     }
 
+    @Test("with a previous level, changes need 4 dB past the boundary", arguments: [
+        // previous, rssi, expected
+        (ProximityLevel.lost, -72.0, ProximityLevel.warm),   // first reading applies at once
+        (.warm, nil, .lost),                               // losing the signal applies at once
+        (.warm, -68.0, .warm),                             // 2 dB into hot: stays warm
+        (.warm, -66.0, .hot),                              // 4 dB into hot: hot
+        (.hot, -72.0, .hot),                               // 2 dB into warm: stays hot
+        (.hot, -75.0, .warm),                              // 5 dB into warm: warm
+        (.cold, -86.0, .cold),                             // still cold
+        (.cold, -60.0, .hot),                              // a big jump skips levels
+        (.onTop, -57.0, .onTop),                           // 2 dB below right-here: stays
+        (.warm, -72.0, .warm),                             // same level
+    ] as [(ProximityLevel, Double?, ProximityLevel)])
+    func hysteresis(previous: ProximityLevel, rssi: Double?, expected: ProximityLevel) {
+        #expect(ProximityLevel.level(forRSSI: rssi, previous: previous) == expected)
+    }
+
     @Test("labels", arguments: [
         (ProximityLevel.lost, "Searching…"),
         (.cold, "Cold"),

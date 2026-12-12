@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Picks real radios on a device and recording mocks in the Simulator (no Bluetooth/UWB there),
 /// and does the one-time activation the live services need.
@@ -26,7 +27,10 @@ struct AppServices {
     }
 
     func makeCoordinator() -> AppCoordinator {
-        AppCoordinator(beacon: beacon, relay: relay, scanner: scanner, uwb: uwb, watch: watch, notifier: notifier)
+        AppCoordinator(
+            beacon: beacon, relay: relay, scanner: scanner, uwb: uwb, watch: watch, notifier: notifier,
+            isAppActive: { UIApplication.shared.applicationState == .active }
+        )
     }
 
     /// Activates WatchConnectivity, asks for notification permission, and routes notification taps.

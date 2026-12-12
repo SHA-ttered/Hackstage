@@ -18,6 +18,8 @@ final class BLEPacketReader: NSObject {
     var onDiscover: ((CBPeripheral, CBUUID, String, Int) -> Void)?
     /// A completed read: peer, service, characteristic, value.
     var onRead: ((CBPeripheral, CBUUID, CBUUID, Data) -> Void)?
+    /// A finished write: peer, characteristic, whether the peer accepted it.
+    var onWrite: ((CBPeripheral, CBUUID, Bool) -> Void)?
 
     static let connectionTimeout: TimeInterval = 4
 
@@ -26,6 +28,10 @@ final class BLEPacketReader: NSObject {
     private var plans: [UUID: BLEReadPlan] = [:]
     private var pendingReads: [UUID: Set<CBUUID>] = [:]
     private var peripherals: [UUID: CBPeripheral] = [:]
+    /// Peers whose planned write hasn't been answered yet.
+    private var pendingWrites: Set<UUID> = []
+    /// One id per connect, so a timeout left over from an earlier session can't end a newer one.
+    private var sessions: [UUID: UUID] = [:]
     private let logger = Logger(subsystem: "com.shatter.demo", category: "BLEReader")
 
     var isBusy: Bool { !plans.isEmpty }
@@ -45,15 +51,21 @@ final class BLEPacketReader: NSObject {
 
     func connect(_ peripheral: CBPeripheral, plan: BLEReadPlan) {
         guard let central, central.state == .poweredOn, plans[peripheral.identifier] == nil else { return }
-        plans[peripheral.identifier] = plan
-        pendingReads[peripheral.identifier] = Set(plan.readCharacteristics)
-        peripherals[peripheral.identifier] = peripheral
+        let id = peripheral.identifier
+        let session = UUID()
+        plans[id] = plan
+        pendingReads[id] = Set(plan.readCharacteristics)
+        if plan.write != nil { pendingWrites.insert(id) } else { pendingWrites.remove(id) }
+        sessions[id] = session
+        peripherals[id] = peripheral
         peripheral.delegate = self
         central.connect(peripheral)
-        let id = peripheral.identifier
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.connectionTimeout))
-            self?.finish(id, reason: "timeout")
+            // Only this session's timeout may end it (reads every 2 s used to leave stale timers behind
+            // that cut the Medic's token swap short).
+            guard let self, self.sessions[id] == session else { return }
+            self.finish(id, reason: "timeout")
         }
     }
 
@@ -62,6 +74,8 @@ final class BLEPacketReader: NSObject {
         for peripheral in peripherals.values { central?.cancelPeripheralConnection(peripheral) }
         plans = [:]
         pendingReads = [:]
+        pendingWrites = []
+        sessions = [:]
         peripherals = [:]
         scanServices = []
     }
@@ -81,6 +95,8 @@ final class BLEPacketReader: NSObject {
         if reason != "done" { logger.debug("GATT session ended: \(reason, privacy: .public)") }
         plans[id] = nil
         pendingReads[id] = nil
+        pendingWrites.remove(id)
+        sessions[id] = nil
         if let peripheral = peripherals.removeValue(forKey: id) {
             central?.cancelPeripheralConnection(peripheral)
         }
@@ -125,13 +141,15 @@ final class BLEPacketReader: NSObject {
         for characteristic in characteristics where plan.readCharacteristics.contains(characteristic.uuid) {
             peripheral.readValue(for: characteristic)
         }
-        if let write = plan.write,
-           let target = characteristics.first(where: { $0.uuid == write.characteristic }) {
-            peripheral.writeValue(write.value, for: target, type: .withResponse)
+        if let write = plan.write {
+            if let target = characteristics.first(where: { $0.uuid == write.characteristic }) {
+                peripheral.writeValue(write.value, for: target, type: .withResponse)
+            } else {
+                pendingWrites.remove(peripheral.identifier)
+                onWrite?(peripheral, write.characteristic, false)
+            }
         }
-        if plan.readCharacteristics.isEmpty && plan.write == nil {
-            finish(peripheral.identifier, reason: "done")
-        }
+        finishIfComplete(peripheral)
     }
 
     fileprivate func didRead(_ peripheral: CBPeripheral, characteristic: CBCharacteristic) {
@@ -140,14 +158,23 @@ final class BLEPacketReader: NSObject {
             onRead?(peripheral, plan.service, characteristic.uuid, value)
         }
         pendingReads[peripheral.identifier]?.remove(characteristic.uuid)
-        if pendingReads[peripheral.identifier]?.isEmpty == true, plan.write == nil {
-            finish(peripheral.identifier, reason: "done")
-        }
+        finishIfComplete(peripheral)
     }
 
-    fileprivate func didWrite(_ peripheral: CBPeripheral) {
-        guard pendingReads[peripheral.identifier]?.isEmpty ?? true else { return }
-        finish(peripheral.identifier, reason: "done")
+    fileprivate func didWrite(_ peripheral: CBPeripheral, characteristic: CBUUID, succeeded: Bool) {
+        guard plans[peripheral.identifier] != nil else { return }
+        pendingWrites.remove(peripheral.identifier)
+        onWrite?(peripheral, characteristic, succeeded)
+        finishIfComplete(peripheral)
+    }
+
+    /// Ends the session once every planned read and the planned write (if any) have been answered.
+    private func finishIfComplete(_ peripheral: CBPeripheral) {
+        let id = peripheral.identifier
+        guard plans[id] != nil,
+              pendingReads[id]?.isEmpty ?? true,
+              !pendingWrites.contains(id) else { return }
+        finish(id, reason: "done")
     }
 }
 
@@ -192,6 +219,7 @@ extension BLEPacketReader: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        MainActor.assumeIsolated { didWrite(peripheral) }
+        let succeeded = error == nil
+        MainActor.assumeIsolated { didWrite(peripheral, characteristic: characteristic.uuid, succeeded: succeeded) }
     }
 }

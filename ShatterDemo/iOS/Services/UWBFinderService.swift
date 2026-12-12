@@ -6,6 +6,7 @@ import os
 @MainActor
 final class UWBFinderService: NSObject, UWBFinding {
     var onUpdate: ((UWBReading) -> Void)?
+    var onCoaching: ((UWBCoaching?) -> Void)?
 
     private var session: NISession?
     private let logger = Logger(subsystem: "com.shatter.demo", category: "UWB")
@@ -69,6 +70,28 @@ extension UWBFinderService: NISessionDelegate {
         let direction = object.direction.map { Vector3(x: $0.x, y: $0.y, z: $0.z) }
         let reading = UWBReading(distance: object.distance, direction: direction, horizontalAngle: object.horizontalAngle)
         Task { @MainActor in self.onUpdate?(reading) }
+    }
+
+    /// Camera Assistance status: until it converges there is distance but no direction, and Apple
+    /// says what the user must do (sweep, move, more light). Forwarded so the finder can coach the medic.
+    nonisolated func session(
+        _ session: NISession,
+        didUpdateAlgorithmConvergence convergence: NIAlgorithmConvergence,
+        for object: NINearbyObject?
+    ) {
+        let coaching: UWBCoaching?
+        switch convergence.status {
+        case .notConverged(let reasons):
+            coaching = UWBCoaching.from(
+                lighting: reasons.contains(.insufficientLighting),
+                horizontal: reasons.contains(.insufficientHorizontalSweep),
+                vertical: reasons.contains(.insufficientVerticalSweep),
+                movement: reasons.contains(.insufficientMovement)
+            )
+        default:
+            coaching = nil
+        }
+        Task { @MainActor in self.onCoaching?(coaching) }
     }
 
     nonisolated func session(_ session: NISession, didInvalidateWith error: Error) {

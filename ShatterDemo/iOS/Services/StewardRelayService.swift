@@ -4,6 +4,7 @@ import os
 
 /// Foreground Steward: scans `SOS_ORIGIN` + `SOS_RELAY`, reads each packet over GATT after a random
 /// 0–500ms backoff, applies `RelayRules`, and re-advertises the result as `SOS_RELAY`.
+/// A Medic uses the same relay through `startForwarding` + `forward(_:)`, fed by its own scanner.
 @MainActor
 final class StewardRelayService: NSObject, StewardRelaying {
     static let maxBackoff: TimeInterval = 0.5
@@ -39,6 +40,27 @@ final class StewardRelayService: NSObject, StewardRelaying {
         if peripheralManager == nil {
             peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
         }
+    }
+
+    /// Medic mode: same relay advertising as a Steward, but no scan of its own. The Medic scanner already
+    /// reads every SOS nearby and hands each packet to `forward(_:)`, so the phone isn't scanning twice.
+    func startForwarding(zone: UInt8, name: String) {
+        self.zone = zone
+        self.name = name
+        isRunning = true
+        if peripheralManager == nil {
+            peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
+        }
+    }
+
+    func forward(_ report: PacketReport) {
+        guard isRunning else { return }
+        let service: String
+        switch report.via {
+        case .direct: service = GATTProfile.sosOriginService
+        case .relay: service = GATTProfile.sosRelayService
+        }
+        relay(report.packet, fromService: service, rssi: report.rssi)
     }
 
     func stop() {
@@ -115,7 +137,12 @@ final class StewardRelayService: NSObject, StewardRelaying {
             return
         }
         let rssi = Int8(clamping: lastRSSI[peripheral.identifier] ?? -100)
-        guard let next = Self.relayed(packet, fromService: service.uuidString, rssi: rssi, zone: zone, seen: seen) else {
+        relay(packet, fromService: service.uuidString, rssi: rssi)
+    }
+
+    /// Applies `relayed(...)` and, if it says yes, remembers and advertises the result.
+    private func relay(_ packet: SOSPacket, fromService service: String, rssi: Int8) {
+        guard let next = Self.relayed(packet, fromService: service, rssi: rssi, zone: zone, seen: seen) else {
             return
         }
         seen[next.sosID] = next

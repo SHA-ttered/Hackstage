@@ -9,6 +9,12 @@ final class FakeClock {
     init(_ now: Date = SOSPacket.epoch.addingTimeInterval(3_600)) { self.now = now }
 }
 
+/// Whether the fake app is on screen (the coordinator reads it when a medic token arrives).
+@MainActor
+final class FakeAppState {
+    var isActive = false
+}
+
 /// A coordinator wired to fresh recording mocks.
 @MainActor
 struct CoordinatorFixture {
@@ -19,6 +25,7 @@ struct CoordinatorFixture {
     let watch = MockWatchSync()
     let notifier = MockNotifier()
     let clock = FakeClock()
+    let appState = FakeAppState()
     let defaults: UserDefaults
     let coordinator: AppCoordinator
 
@@ -28,9 +35,11 @@ struct CoordinatorFixture {
     init(defaults: UserDefaults = UserDefaults(suiteName: UUID().uuidString)!) {
         self.defaults = defaults
         let clock = self.clock
+        let appState = self.appState
         coordinator = AppCoordinator(
             beacon: beacon, relay: relay, scanner: scanner, uwb: uwb, watch: watch, notifier: notifier,
-            defaults: defaults, idGenerator: { CoordinatorFixture.sosID }, clock: { clock.now }
+            defaults: defaults, idGenerator: { CoordinatorFixture.sosID }, clock: { clock.now },
+            isAppActive: { appState.isActive }
         )
     }
 
@@ -63,7 +72,7 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.sosState == .idle)
         #expect(f.coordinator.incidents.isEmpty)
         #expect(f.coordinator.relayedPackets.isEmpty)
-        #expect(f.coordinator.relayOnlyMode)
+        #expect(f.coordinator.relayOnlyMode == false)
         #expect(f.relay.starts.isEmpty)
         #expect(f.scanner.starts.isEmpty)
     }
@@ -92,13 +101,39 @@ struct AppCoordinatorTests {
         #expect(f.scanner.starts.isEmpty)
     }
 
-    @Test("selecting medic starts the scanner in relay-only mode")
+    @Test("selecting medic starts the scanner hearing everyone, and relays like a steward")
     func selectMedic() {
         let f = CoordinatorFixture()
+        f.coordinator.select(zone: 2)
         f.coordinator.select(role: .medic)
         #expect(f.coordinator.role == .medic)
-        #expect(f.scanner.starts == [true])
+        #expect(f.scanner.starts == [false])
         #expect(f.relay.starts.isEmpty)
+        #expect(f.relay.forwardingStarts.count == 1)
+        #expect(f.relay.forwardingStarts.first?.zone == 2)
+        #expect(f.relay.forwardingStarts.first?.name == "Medic")
+    }
+
+    @Test("the medic relays every report its scanner hears, direct or relayed")
+    func medicForwardsReports() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        let packet = SOSPacket(sosID: 0x42, status: .active, timestamp: 10, originZone: 1)
+
+        f.scanner.onReport?(f.report(packet))
+        f.scanner.onReport?(f.report(packet, via: .relay(stewardName: "Steward 3")))
+
+        #expect(f.relay.forwarded.count == 2)
+        #expect(f.relay.forwarded.first?.packet == packet)
+        #expect(f.coordinator.incidents.count == 1)
+    }
+
+    @Test("selecting steward or attendee does not start medic forwarding")
+    func onlyMedicForwards() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .steward)
+        f.coordinator.select(role: .attendee)
+        #expect(f.relay.forwardingStarts.isEmpty)
     }
 
     @Test("switching roles stops every radio first")
@@ -305,6 +340,34 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.medicIsNearby == false)
     }
 
+    @Test("with the app on screen, a medic token starts UWB at once, without banner or notification")
+    func medicTokenAutoRunsWhenActive() {
+        let f = CoordinatorFixture()
+        f.appState.isActive = true
+        f.triggerSOSFromPhone()
+        let medicToken = Data([9, 9])
+
+        f.beacon.onMedicToken?(medicToken)
+
+        #expect(f.uwb.runTokens == [medicToken])
+        #expect(f.coordinator.medicIsNearby == false)
+        #expect(f.notifier.medicNearbyPosts == 0)
+        #expect(f.watch.sent.contains(.medicNearby(sosID: CoordinatorFixture.sosID)))
+    }
+
+    @Test("the same medic token written twice doesn't restart UWB; a new one does")
+    func medicTokenAutoRunOncePerToken() {
+        let f = CoordinatorFixture()
+        f.appState.isActive = true
+        f.triggerSOSFromPhone()
+
+        f.beacon.onMedicToken?(Data([9, 9]))
+        f.beacon.onMedicToken?(Data([9, 9]))
+        f.beacon.onMedicToken?(Data([7, 7]))
+
+        #expect(f.uwb.runTokens == [Data([9, 9]), Data([7, 7])])
+    }
+
     // MARK: steward / medic
 
     @Test("steward onRelay upserts relayed packets by sosID")
@@ -344,10 +407,10 @@ struct AppCoordinatorTests {
         let f = CoordinatorFixture()
         f.coordinator.select(role: .medic)
 
-        f.coordinator.setRelayOnly(false)
+        f.coordinator.setRelayOnly(true)
 
-        #expect(f.coordinator.relayOnlyMode == false)
-        #expect(f.scanner.starts == [true, false])
+        #expect(f.coordinator.relayOnlyMode == true)
+        #expect(f.scanner.starts == [false, true])
         #expect(f.scanner.stopCount >= 1)
     }
 
@@ -374,7 +437,10 @@ struct AppCoordinatorTests {
         f.scanner.onRSSI?(-60)
         #expect(f.coordinator.proximity == .hot)
 
-        f.scanner.onRSSI?(-40)   // 0.3 * -40 + 0.7 * -60 = -54
+        f.scanner.onRSSI?(-40)   // 0.3 * -40 + 0.7 * -60 = -54: just past -55, inside the 4 dB margin
+        #expect(f.coordinator.proximity == .hot)
+
+        f.scanner.onRSSI?(-30)   // 0.3 * -30 + 0.7 * -54 = -46.8: clearly past it
         #expect(f.coordinator.proximity == .onTop)
     }
 
@@ -410,6 +476,31 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.uwbReading == MockRadioData.sampleReading)
     }
 
+    @Test("UWB coaching is published, then cleared when Camera Assistance converges")
+    func uwbCoaching() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind()
+
+        f.uwb.onCoaching?(.sideToSide)
+        #expect(f.coordinator.uwbCoaching == .sideToSide)
+
+        f.uwb.onCoaching?(nil)
+        #expect(f.coordinator.uwbCoaching == nil)
+    }
+
+    @Test("stopFind clears UWB coaching")
+    func stopFindClearsCoaching() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind()
+        f.uwb.onCoaching?(.moreLight)
+
+        f.coordinator.stopFind()
+
+        #expect(f.coordinator.uwbCoaching == nil)
+    }
+
     @Test("stopFind clears find state, stops UWB and resumes normal scanning")
     func stopFind() {
         let f = CoordinatorFixture()
@@ -425,7 +516,7 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.uwbReading == nil)
         #expect(f.coordinator.proximity == .lost)
         #expect(f.uwb.stopCount > uwbStops)
-        #expect(f.scanner.starts.last == true)
+        #expect(f.scanner.starts.last == false)
         #expect(f.scanner.starts.count == 2)
     }
 

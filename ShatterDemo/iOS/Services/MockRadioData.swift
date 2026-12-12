@@ -21,9 +21,13 @@ final class MockBeacon: SOSBeaconing {
 final class MockRelay: StewardRelaying {
     var onRelay: ((SOSPacket) -> Void)?
     private(set) var starts: [(zone: UInt8, name: String)] = []
+    private(set) var forwardingStarts: [(zone: UInt8, name: String)] = []
+    private(set) var forwarded: [PacketReport] = []
     private(set) var stopCount = 0
 
     func start(zone: UInt8, name: String) { starts.append((zone, name)) }
+    func startForwarding(zone: UInt8, name: String) { forwardingStarts.append((zone, name)) }
+    func forward(_ report: PacketReport) { forwarded.append(report) }
     func stop() { stopCount += 1 }
 }
 
@@ -51,6 +55,7 @@ final class MockScanner: MedicScanning {
 final class MockUWB: UWBFinding {
     var isSupported: Bool
     var onUpdate: ((UWBReading) -> Void)?
+    var onCoaching: ((UWBCoaching?) -> Void)?
     var token: Data?
     private(set) var runTokens: [Data] = []
     private(set) var stopCount = 0

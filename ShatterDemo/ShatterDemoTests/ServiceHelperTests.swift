@@ -174,12 +174,24 @@ struct MedicScannerHelperTests {
         #expect(MedicScannerService.followsInFind(knownSOSID: known, target: target) == expected)
     }
 
-    @Test("token swap happens at or above -75 dBm smoothed", arguments: [
-        (nil, false), (-75.0, true), (-74.9, true), (-60.0, true), (-75.1, false), (-95.0, false),
+    @Test("token swap happens at or above -85 dBm smoothed (warm)", arguments: [
+        (nil, false), (-85.0, true), (-84.9, true), (-60.0, true), (-85.1, false), (-95.0, false),
     ] as [(Double?, Bool)])
     func shouldSwap(rssi: Double?, expected: Bool) {
         #expect(MedicScannerService.shouldSwapTokens(smoothedRSSI: rssi) == expected)
-        #expect(MedicScannerService.tokenSwapRSSI == -75)
+        #expect(MedicScannerService.tokenSwapRSSI == -85)
+    }
+
+    @Test("a token swap that didn't complete is retried after 3 s, not before", arguments: [
+        (nil, 0.0, true), (Optional(0.0), 1.0, false), (Optional(0.0), 2.9, false),
+        (Optional(0.0), 3.0, true), (Optional(0.0), 10.0, true),
+    ] as [(Double?, Double, Bool)])
+    func swapRetry(lastAttempt: Double?, now: Double, expected: Bool) {
+        let base = Date(timeIntervalSince1970: 1_000)
+        #expect(MedicScannerService.canRetrySwap(
+            lastAttempt: lastAttempt.map { base.addingTimeInterval($0) },
+            now: base.addingTimeInterval(now)
+        ) == expected)
     }
 }
 

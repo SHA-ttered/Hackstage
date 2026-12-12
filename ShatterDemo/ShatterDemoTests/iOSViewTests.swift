@@ -146,4 +146,23 @@ struct IOSViewTests {
         #expect(p.arrowRadians != nil)
         #expect(p.hint == nil)
     }
+
+    @Test("Camera Assistance coaching picks one instruction, most blocking first")
+    func coachingPriority() {
+        #expect(UWBCoaching.from(lighting: true, horizontal: true, vertical: true, movement: true) == .moreLight)
+        #expect(UWBCoaching.from(lighting: false, horizontal: true, vertical: true, movement: false) == .sideToSide)
+        #expect(UWBCoaching.from(lighting: false, horizontal: false, vertical: true, movement: true) == .upAndDown)
+        #expect(UWBCoaching.from(lighting: false, horizontal: false, vertical: false, movement: true) == .moveAround)
+        #expect(UWBCoaching.from(lighting: false, horizontal: false, vertical: false, movement: false) == .moveAround)
+    }
+
+    @Test("UWBCompassView shows the coaching text instead of the sweep hint while there is no heading")
+    func compassCoaching() {
+        let noHeading = UWBReading(distance: 4.2, direction: nil)
+        expectRenders(UWBCompassView(reading: noHeading, coaching: .upAndDown))
+        expectRenders(FinderReadout(proximity: .warm, reading: noHeading, coaching: .sideToSide, compact: true))
+        let p = CompassPresentation(reading: noHeading)
+        #expect(UWBCompassView.directionText(p, arrived: false, coaching: .upAndDown) == "Move your phone up and down")
+        #expect(UWBCompassView.directionText(p, arrived: false) == "Sweep phone slowly")
+    }
 }
