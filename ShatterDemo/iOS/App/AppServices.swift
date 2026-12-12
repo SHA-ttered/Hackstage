@@ -46,12 +46,19 @@ struct AppServices {
         )
     }
 
-    /// Activates WatchConnectivity, asks for notification permission, and routes notification taps.
+    /// Launch-time wiring, safe in a background launch (no UI): activates WatchConnectivity and
+    /// routes notification taps. Must run from `App.init`, not from a view.
     func activate(for coordinator: AppCoordinator) {
-        (watch as? WatchSyncService)?.activate()
-        notifier.requestAuthorization()
         (notifier as? LocalNotificationService)?.onMedicNearbyTapped = { [weak coordinator] in
             coordinator?.attendeeOpenedFromNotification()
         }
+        (watch as? WatchSyncService)?.activate()
+    }
+
+    /// Foreground only: the prompts can't be shown while the phone is locked, so ask for
+    /// notifications and Bluetooth up front instead of on the first (possibly locked) SOS.
+    func requestPermissions() {
+        notifier.requestAuthorization()
+        (beacon as? SOSBeaconService)?.prepare()
     }
 }

@@ -103,6 +103,15 @@ final class AppCoordinator: ObservableObject {
         scanner.onObservations = { [weak self] records in records.forEach { self?.ingest($0) } }
         uwb.onUpdate = { [weak self] reading in self?.uwbReading = reading }
         uwb.onCoaching = { [weak self] coaching in self?.uwbCoaching = coaching }
+        // A stale UWB reading would keep the compass frozen on screen and hide the live radar.
+        uwb.onLost = { [weak self] in
+            self?.uwbReading = nil
+            self?.uwbCoaching = nil
+        }
+        scanner.onSignalLost = { [weak self] in
+            self?.rssiFilter = RSSIFilter()
+            self?.proximity = .lost
+        }
         watch.onMessage = { [weak self] message in self?.receive(message) }
         nodes.onRecord = { [weak self] record in self?.ingest(record) }
     }

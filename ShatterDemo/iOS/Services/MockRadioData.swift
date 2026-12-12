@@ -37,6 +37,7 @@ final class MockScanner: MedicScanning {
     var onRSSI: ((Double) -> Void)?
     var onAttendeeToken: ((Data) -> Void)?
     var onObservations: (([ObservationRecord]) -> Void)?
+    var onSignalLost: (() -> Void)?
     private(set) var starts: [Bool] = []          // relayOnly flag per start
     private(set) var findCount = 0
     private(set) var findTargets: [UInt32?] = []  // sosID per startFind
@@ -60,6 +61,7 @@ final class ReplayScanner: MedicScanning {
     var onRSSI: ((Double) -> Void)?
     var onAttendeeToken: ((Data) -> Void)?
     var onObservations: (([ObservationRecord]) -> Void)?
+    var onSignalLost: (() -> Void)?
 
     func start(relayOnly: Bool) {
         onReport?(PacketReport(packet: MockRadioData.activePacket, via: .direct, rssi: -78, receivedAt: Date()))
@@ -118,6 +120,7 @@ final class MockUWB: UWBFinding {
     var isSupported: Bool
     var onUpdate: ((UWBReading) -> Void)?
     var onCoaching: ((UWBCoaching?) -> Void)?
+    var onLost: (() -> Void)?
     var token: Data?
     private(set) var runTokens: [Data] = []
     private(set) var stopCount = 0

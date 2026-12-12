@@ -8,7 +8,11 @@ final class UWBFinderService: NSObject, UWBFinding {
     var onUpdate: ((UWBReading) -> Void)?
     var onCoaching: ((UWBCoaching?) -> Void)?
 
+    var onLost: (() -> Void)?
+
     private var session: NISession?
+    /// The running configuration, kept so ranging can be resumed after a timeout or a suspension.
+    private var config: NINearbyPeerConfiguration?
     private let logger = Logger(subsystem: "com.shatter.demo", category: "UWB")
 
     var isSupported: Bool {
@@ -34,6 +38,7 @@ final class UWBFinderService: NSObject, UWBFinding {
         if NISession.deviceCapabilities.supportsCameraAssistance {
             config.isCameraAssistanceEnabled = true
         }
+        self.config = config
         activeSession().run(config)
         return true
     }
@@ -41,6 +46,7 @@ final class UWBFinderService: NSObject, UWBFinding {
     func stop() {
         session?.invalidate()
         session = nil
+        config = nil
     }
 
     /// Unarchives a peer token; nil for anything that isn't a securely archived `NIDiscoveryToken`.
@@ -92,6 +98,34 @@ extension UWBFinderService: NISessionDelegate {
             coaching = nil
         }
         Task { @MainActor in self.onCoaching?(coaching) }
+    }
+
+    /// The peer stopped answering: its phone was locked (its session is suspended), it went out of
+    /// range, or it ended. Report it so the stale reading is dropped, and after a timeout run the same
+    /// configuration again so ranging resumes by itself when the peer is back.
+    nonisolated func session(
+        _ session: NISession,
+        didRemove nearbyObjects: [NINearbyObject],
+        reason: NINearbyObject.RemovalReason
+    ) {
+        let timedOut = reason == .timeout
+        Task { @MainActor in
+            self.onLost?()
+            if timedOut, self.session === session, let config = self.config { session.run(config) }
+        }
+    }
+
+    /// This phone was locked or the app left the foreground: ranging is paused.
+    nonisolated func sessionWasSuspended(_ session: NISession) {
+        Task { @MainActor in self.onLost?() }
+    }
+
+    /// Back in the foreground: a suspended session does not resume by itself.
+    nonisolated func sessionSuspensionEnded(_ session: NISession) {
+        Task { @MainActor in
+            guard self.session === session, let config = self.config else { return }
+            session.run(config)
+        }
     }
 
     nonisolated func session(_ session: NISession, didInvalidateWith error: Error) {

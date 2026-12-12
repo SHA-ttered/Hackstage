@@ -477,6 +477,34 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.uwbReading == MockRadioData.sampleReading)
     }
 
+    @Test("losing the UWB peer clears the reading, so the finder falls back to the radar")
+    func uwbLostClearsReading() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind()
+        f.uwb.onUpdate?(MockRadioData.sampleReading)
+
+        f.uwb.onLost?()
+
+        #expect(f.coordinator.uwbReading == nil)
+        #expect(f.coordinator.uwbCoaching == nil)
+    }
+
+    @Test("a silent beacon resets the radar to searching, and the next sample starts fresh")
+    func signalLostResetsProximity() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind()
+        f.scanner.onRSSI?(-60)
+        #expect(f.coordinator.proximity == .hot)
+
+        f.scanner.onSignalLost?()
+        #expect(f.coordinator.proximity == .lost)
+
+        f.scanner.onRSSI?(-92)   // not averaged with the old -60
+        #expect(f.coordinator.proximity == .cold)
+    }
+
     @Test("UWB coaching is published, then cleared when Camera Assistance converges")
     func uwbCoaching() {
         let f = CoordinatorFixture()

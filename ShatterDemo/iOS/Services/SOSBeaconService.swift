@@ -18,6 +18,14 @@ final class SOSBeaconService: NSObject, SOSBeaconing {
     private var lingerTask: Task<Void, Never>?
     private let logger = Logger(subsystem: "com.shatter.demo", category: "Beacon")
 
+    /// Creates the peripheral manager ahead of the first SOS. Call it in the foreground: the Bluetooth
+    /// permission prompt can't appear on a locked phone, so a manager first created by a watch-triggered
+    /// SOS would stay `.unauthorized` and never advertise.
+    func prepare() {
+        guard manager == nil else { return }
+        manager = CBPeripheralManager(delegate: self, queue: .main)
+    }
+
     func start(packet: SOSPacket) {
         lingerTask?.cancel()
         self.packet = packet

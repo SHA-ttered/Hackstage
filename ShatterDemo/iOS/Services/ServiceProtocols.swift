@@ -34,6 +34,9 @@ protocol MedicScanning: AnyObject {
     var onAttendeeToken: ((Data) -> Void)? { get set }
     /// Listener records served by steward phones (read from their relay service).
     var onObservations: (([ObservationRecord]) -> Void)? { get set }
+    /// Find mode: the followed beacon hasn't been heard for a while (out of range), so the last
+    /// RSSI no longer means anything.
+    var onSignalLost: (() -> Void)? { get set }
     func start(relayOnly: Bool)
     /// Enters Find mode. With an `sosID`, only that SOS's beacon drives the radar and the token swap;
     /// nil follows any SOS beacon (the original behaviour).
@@ -57,6 +60,9 @@ protocol UWBFinding: AnyObject {
     var onUpdate: ((UWBReading) -> Void)? { get set }
     /// Camera Assistance coaching: what the user must do before direction is available; nil once it works.
     var onCoaching: ((UWBCoaching?) -> Void)? { get set }
+    /// The peer stopped ranging (its phone was locked, it went out of range, or it ended the session):
+    /// the last reading is stale.
+    var onLost: (() -> Void)? { get set }
     /// The archived local `NIDiscoveryToken`, or nil when UWB is unsupported.
     func localToken() -> Data?
     /// Starts ranging with the peer's archived token. Returns false if unsupported or the token is invalid.

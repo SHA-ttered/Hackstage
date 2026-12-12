@@ -98,8 +98,8 @@ ShatterDemo/
 1. **`AppCoordinator`** *(`@MainActor ObservableObject`)*: Single source of truth owning `role`, `currentCue`, `sosState`, `activeIncidents`, and `savedSongs`. Wires all services together without circular references and posts the standard `.active` local notification (*"Medic is close — tap"*) when `medicToken` arrives.
 2. **`SOSBeaconService`** *(`CBPeripheralManager`)*: Runs while the Attendee iPhone is locked (`bluetooth-peripheral`). Advertises `SOS_ORIGIN`, serves the 16-byte `packet` and `niToken`, accepts `medicToken` writes, and sends a GATT notify on `"I'm OK"` cancel (lingering 30s).
 3. **`StewardRelayService`** *(`CBCentralManager` + `CBPeripheralManager`)*: Runs on the foreground **Steward** iPhone. Scans `SOS_ORIGIN`/`SOS_RELAY`, applies 0–500ms random backoff, connects to read the 16B packet, dedupes by `sosID`, stamps `finderZone`/`finderRSSI` once (`hopCount + 1`, max 4), and re-advertises `SOS_RELAY`.
-4. **`MedicScannerService`** *(`CBCentralManager`)*: Scans `SOS_RELAY` (and `SOS_ORIGIN` unless Relay-Only mode is enabled) to publish Red incidents (cancel always wins). In Find mode, scans `SOS_ORIGIN` with `AllowDuplicates` + EMA RSSI smoothing for `RadarView`, and connects `<10m` to write `medicToken` and read Attendee's `niToken`.
-5. **`UWBFinderService`** *(`NearbyInteraction` + `simd`)*: Archives `NIDiscoveryToken` for BLE GATT exchange, runs `NINearbyPeerConfiguration` once the Attendee taps the notification to foreground the app, and publishes `distance: Float?` and `direction: simd_float3?`.
+4. **`MedicScannerService`** *(`CBCentralManager`)*: Scans `SOS_RELAY` (and `SOS_ORIGIN` unless Relay-Only mode is enabled) to publish Red incidents (cancel always wins). In Find mode, scans `SOS_ORIGIN` with `AllowDuplicates` + EMA RSSI smoothing for `RadarView`, and connects `<10m` to write `medicToken` and read Attendee's `niToken`. A watchdog (`signalTimeout`, 6s without an advertisement from the followed beacon) fires `onSignalLost`, which resets the radar to `.lost` ("Searching…") instead of holding the last level.
+5. **`UWBFinderService`** *(`NearbyInteraction` + `simd`)*: Archives `NIDiscoveryToken` for BLE GATT exchange, runs `NINearbyPeerConfiguration` once the Attendee taps the notification to foreground the app, and publishes `distance: Float?` and `direction: simd_float3?`. When the peer stops ranging (`didRemove`, e.g. the Attendee locks the phone) or the local session is suspended, it fires `onLost` so the stale reading is cleared, and re-runs the stored configuration on `.timeout` / `sessionSuspensionEnded`.
 6. **`WatchSyncService`** *(`WatchConnectivity`)*: Wakes the locked Attendee iPhone on Watch SOS trigger (`sendMessage`), pushes `ShowCue` via `sendMessage` + `updateApplicationContext`, and mirrors phone-triggered SOS back to the Watch.
 7. **`ShowTimelineEngine`** *(`Combine`)*: Local timestamp-matched Show Pack runner (Attendee → its own Watch) with Pause/Resume, Next Cue, and Trigger Drop buttons as a 1-tap backup to the HTML presentation.
 8. **`PresentationBridgeService`** *(`URLSessionWebSocketTask`)*: Zero-dependency WebSocket client syncing live `ShowCue` JSON events from the laptop's HTML Coldplay video deck over Personal Hotspot.
@@ -165,4 +165,32 @@ ShatterDemo/
 - **Free Personal Apple ID Guardrails:**
   - Use standard `.active` local notifications instead of `Time Sensitive Notifications` (avoids paid entitlement signing failure).
   - Skip Live Activity background UWB (does not keep iPhone↔iPhone `NISession` running while locked); rely on BLE Radar (locked) + 1-tap notification → UWB.
-  - Keep Steward and Medic iPhones screen-on (Auto-Lock: Never) during the demo so iOS foreground BLE scanning discovers the locked Attendee's overflow-area advertisement reliably.
+  - Keep Steward and Medic iPhones screen-on (Auto-Lock: Never) during the demo so iOS foreground BLE scanning discovers the locked Attendee's overflow-area advertisement reliably. The app also sets `isIdleTimerDisabled` for these two roles.
+
+---
+
+## 8. Locked Attendee Phone: Finder Fallback (branch `SOS-signal-fix`)
+
+**Problem.** With the Medic close ("Hot") and the Attendee phone then locked, the Medic's finder froze on its last reading while the Attendee moved away.
+
+**Cause.**
+1. `FinderReadout` shows `UWBCompassView` whenever `uwbReading != nil`. Locking the Attendee phone suspends its `NISession`; the Medic stopped receiving updates but never cleared the last reading, so a frozen compass covered the live `RadarView`.
+2. The radar level only changed when an RSSI sample arrived, so a silent beacon (out of range, or sparse locked-phone advertising) left it on the last level.
+
+**Behaviour now.**
+
+| Event | Medic finder shows |
+|---|---|
+| Attendee app on screen, in UWB range | UWB arrow + distance |
+| Attendee locks the phone | UWB reading dropped after iOS reports the peer timeout → BLE Hot/Cold radar |
+| Attendee walks away, still advertising | Radar cools down (Hot → Warm → Cold) |
+| No advertisement for 6s | "Searching…" |
+| Attendee reopens the app | UWB resumes by itself (configuration re-run on both sides) |
+
+**Wiring.** `UWBFinding.onLost` → `AppCoordinator` clears `uwbReading` / `uwbCoaching`. `MedicScanning.onSignalLost` → `AppCoordinator` resets the RSSI filter and sets `proximity = .lost`.
+
+**Related locked-phone fixes in the same change.**
+- `AppServices.activate(for:)` (WatchConnectivity + notification-tap routing) runs from `App.init`, because a Watch SOS that launches the app in the background never triggers `onAppear`.
+- `AppServices.requestPermissions()` runs in the foreground and calls `SOSBeaconService.prepare()`, so the Bluetooth prompt appears at first launch rather than on a first, locked SOS where it cannot be shown.
+
+**How to test (two physical UWB iPhones).** Trigger SOS on the Attendee, start Find on the Medic and get the UWB arrow. Lock the Attendee phone and walk away: the arrow should give way to the radar within a few seconds and cool down. Unlock and reopen the app: the arrow should return. If the radar flickers to "Searching…" while still in range, raise `MedicScannerService.signalTimeout`.

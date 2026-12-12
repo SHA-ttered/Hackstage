@@ -17,7 +17,13 @@ final class MedicScannerService: NSObject, MedicScanning {
     var onRSSI: ((Double) -> Void)?
     var onAttendeeToken: ((Data) -> Void)?
     var onObservations: (([ObservationRecord]) -> Void)?
+    var onSignalLost: (() -> Void)?
 
+    /// Find mode: with no advertisement from the followed beacon for this long, the radar is reset
+    /// instead of staying on its last level (a locked phone advertises slowly, so not too short).
+    static let signalTimeout: TimeInterval = 6
+
+    private var signalWatchdog: Task<Void, Never>?
     private let reader = BLEPacketReader()
     private var relayOnly = true
     private var isFinding = false
@@ -55,6 +61,7 @@ final class MedicScannerService: NSObject, MedicScanning {
 
     func startFind(sosID: UInt32?) {
         isFinding = true
+        signalWatchdog?.cancel()
         findTarget = sosID
         resetSwap()
         radarFilter = RSSIFilter()
@@ -67,6 +74,8 @@ final class MedicScannerService: NSObject, MedicScanning {
 
     func stop() {
         reader.stop()
+        signalWatchdog?.cancel()
+        signalWatchdog = nil
         isFinding = false
         findTarget = nil
         resetSwap()
@@ -138,6 +147,17 @@ final class MedicScannerService: NSObject, MedicScanning {
         lastSwapAttempt = nil
     }
 
+    /// Restarted by every radar sample; fires once the followed beacon has been silent for `signalTimeout`.
+    private func restartSignalWatchdog() {
+        signalWatchdog?.cancel()
+        signalWatchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.signalTimeout))
+            guard !Task.isCancelled, let self, self.isFinding else { return }
+            self.radarFilter = RSSIFilter()
+            self.onSignalLost?()
+        }
+    }
+
     private func rescan() {
         reader.scan(for: Self.scanServices(relayOnly: relayOnly, finding: isFinding))
     }
@@ -150,6 +170,7 @@ final class MedicScannerService: NSObject, MedicScanning {
         if isFinding && isOrigin && Self.followsInFind(knownSOSID: originSOSIDs[id], target: findTarget) {
             radarFilter = radarFilter.adding(Double(rssi))
             onRSSI?(Double(rssi))
+            restartSignalWatchdog()
             if !tokensSwapped, let medicToken, Self.shouldSwapTokens(smoothedRSSI: radarFilter.value),
                Self.canRetrySwap(lastAttempt: lastSwapAttempt, now: Date()),
                !reader.isConnecting(peripheral) {
