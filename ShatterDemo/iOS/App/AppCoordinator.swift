@@ -15,6 +15,8 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var proximity: ProximityLevel = .lost
     @Published private(set) var uwbReading: UWBReading?
     @Published private(set) var isFinding = false
+    /// The SOS the medic is finding (nil = any SOS beacon).
+    @Published private(set) var findTarget: UInt32?
     @Published private(set) var medicIsNearby = false
     @Published private(set) var relayOnlyMode = true
     @Published private(set) var currentCue: ShowCue?
@@ -146,11 +148,17 @@ final class AppCoordinator: ObservableObject {
         scanner.start(relayOnly: isOn)
     }
 
-    /// Medic "Find": `isFinding = true`, `scanner.startFind()`, and hands the local UWB token to the scanner.
-    func startFind() {
+    /// Medic "Find": `isFinding = true`, `scanner.startFind(sosID:)`, and hands the local UWB token to the scanner.
+    /// Switching to another SOS while finding stops UWB and clears the old reading and heat first.
+    func startFind(sosID: UInt32? = nil) {
+        if isFinding {
+            uwb.stop()
+            clearFindState()
+        }
         isFinding = true
+        findTarget = sosID
         rssiFilter = RSSIFilter()
-        scanner.startFind()
+        scanner.startFind(sosID: sosID)
         if let token = uwb.localToken() {
             scanner.sendMedicToken(token)
         }
@@ -159,6 +167,7 @@ final class AppCoordinator: ObservableObject {
     /// Medic leaves Find mode: stops UWB, clears reading/proximity, restarts normal scanning.
     func stopFind() {
         isFinding = false
+        findTarget = nil
         uwb.stop()
         clearFindState()
         guard role == .medic else { return }
@@ -271,6 +280,7 @@ final class AppCoordinator: ObservableObject {
         incidents = []
         relayedPackets = []
         isFinding = false
+        findTarget = nil
         clearFindState()
         currentCue = nil
         lastPollVote = nil

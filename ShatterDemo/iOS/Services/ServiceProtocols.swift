@@ -29,7 +29,9 @@ protocol MedicScanning: AnyObject {
     var onRSSI: ((Double) -> Void)? { get set }
     var onAttendeeToken: ((Data) -> Void)? { get set }
     func start(relayOnly: Bool)
-    func startFind()
+    /// Enters Find mode. With an `sosID`, only that SOS's beacon drives the radar and the token swap;
+    /// nil follows any SOS beacon (the original behaviour).
+    func startFind(sosID: UInt32?)
     func sendMedicToken(_ token: Data)
     func stop()
 }

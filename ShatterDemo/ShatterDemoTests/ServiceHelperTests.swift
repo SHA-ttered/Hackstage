@@ -166,6 +166,14 @@ struct MedicScannerHelperTests {
             from: data, service: GATTProfile.sosOriginService, peerName: "x", rssi: -70, at: date) == nil)
     }
 
+    @Test("Find follows any origin beacon when no SOS is targeted, else only the targeted one", arguments: [
+        (nil, nil, true), (UInt32(9), nil, true),
+        (nil, UInt32(9), false), (UInt32(8), UInt32(9), false), (UInt32(9), UInt32(9), true),
+    ] as [(UInt32?, UInt32?, Bool)])
+    func followsInFind(known: UInt32?, target: UInt32?, expected: Bool) {
+        #expect(MedicScannerService.followsInFind(knownSOSID: known, target: target) == expected)
+    }
+
     @Test("token swap happens at or above -75 dBm smoothed", arguments: [
         (nil, false), (-75.0, true), (-74.9, true), (-60.0, true), (-75.1, false), (-95.0, false),
     ] as [(Double?, Bool)])

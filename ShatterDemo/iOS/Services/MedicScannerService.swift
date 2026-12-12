@@ -23,6 +23,10 @@ final class MedicScannerService: NSObject, MedicScanning {
     private var lastRead: [UUID: Date] = [:]
     private var lastRSSI: [UUID: Int] = [:]
     private var names: [UUID: String] = [:]
+    /// SOS currently being found (nil = any), and which SOS each origin advertiser belongs to
+    /// (learned from its packet reads).
+    private var findTarget: UInt32?
+    private var originSOSIDs: [UUID: UInt32] = [:]
 
     func start(relayOnly: Bool) {
         self.relayOnly = relayOnly
@@ -36,8 +40,9 @@ final class MedicScannerService: NSObject, MedicScanning {
         rescan()
     }
 
-    func startFind() {
+    func startFind(sosID: UInt32?) {
         isFinding = true
+        findTarget = sosID
         tokensSwapped = false
         radarFilter = RSSIFilter()
         rescan()
@@ -50,6 +55,7 @@ final class MedicScannerService: NSObject, MedicScanning {
     func stop() {
         reader.stop()
         isFinding = false
+        findTarget = nil
         tokensSwapped = false
         lastRead = [:]
     }
@@ -80,6 +86,13 @@ final class MedicScannerService: NSObject, MedicScanning {
         return PacketReport(packet: packet, via: path, rssi: rssi, receivedAt: date)
     }
 
+    /// Whether an origin advertiser drives the radar and token swap in Find mode: always when no SOS is
+    /// targeted, otherwise only once its packet showed the targeted `sosID`.
+    static func followsInFind(knownSOSID: UInt32?, target: UInt32?) -> Bool {
+        guard let target else { return true }
+        return knownSOSID == target
+    }
+
     /// Whether the smoothed radar RSSI is close enough to connect and swap tokens.
     static func shouldSwapTokens(smoothedRSSI: Double?) -> Bool {
         guard let smoothedRSSI else { return false }
@@ -97,7 +110,7 @@ final class MedicScannerService: NSObject, MedicScanning {
         lastRSSI[id] = rssi
         names[id] = name
         let isOrigin = service == CBUUID(string: GATTProfile.sosOriginService)
-        if isFinding && isOrigin {
+        if isFinding && isOrigin && Self.followsInFind(knownSOSID: originSOSIDs[id], target: findTarget) {
             radarFilter = radarFilter.adding(Double(rssi))
             onRSSI?(Double(rssi))
             if !tokensSwapped, let medicToken, Self.shouldSwapTokens(smoothedRSSI: radarFilter.value),
@@ -136,6 +149,7 @@ final class MedicScannerService: NSObject, MedicScanning {
             rssi: Int8(clamping: lastRSSI[id] ?? -100),
             at: Date()
         ) else { return }
+        if report.via == .direct { originSOSIDs[id] = report.packet.sosID }
         onReport?(report)
     }
 }

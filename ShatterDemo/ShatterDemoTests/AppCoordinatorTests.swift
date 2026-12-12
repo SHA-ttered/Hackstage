@@ -429,6 +429,59 @@ struct AppCoordinatorTests {
         #expect(f.scanner.starts.count == 2)
     }
 
+    @Test("startFind(sosID:) targets that SOS in the scanner")
+    func startFindTargetsSOS() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+
+        f.coordinator.startFind(sosID: 0xC0FFEE)
+
+        #expect(f.coordinator.isFinding)
+        #expect(f.coordinator.findTarget == 0xC0FFEE)
+        #expect(f.scanner.findTargets == [0xC0FFEE])
+    }
+
+    @Test("startFind without an SOS follows any beacon")
+    func startFindAny() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+
+        f.coordinator.startFind()
+
+        #expect(f.coordinator.findTarget == nil)
+        #expect(f.scanner.findTargets == [nil])
+    }
+
+    @Test("switching to another SOS stops UWB and clears the old reading and heat")
+    func switchFindTarget() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind(sosID: 1)
+        f.scanner.onRSSI?(-50)
+        f.uwb.onUpdate?(MockRadioData.sampleReading)
+        let uwbStops = f.uwb.stopCount
+
+        f.coordinator.startFind(sosID: 2)
+
+        #expect(f.coordinator.isFinding)
+        #expect(f.coordinator.findTarget == 2)
+        #expect(f.scanner.findTargets == [1, 2])
+        #expect(f.coordinator.uwbReading == nil)
+        #expect(f.coordinator.proximity == .lost)
+        #expect(f.uwb.stopCount > uwbStops)
+    }
+
+    @Test("stopFind clears the find target")
+    func stopFindClearsTarget() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind(sosID: 1)
+
+        f.coordinator.stopFind()
+
+        #expect(f.coordinator.findTarget == nil)
+    }
+
     // MARK: show cues and songs
 
     @Test("apply(cue:) stores the cue and forwards it to the watch")
@@ -492,6 +545,7 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.relayedPackets.isEmpty)
         #expect(f.coordinator.uwbReading == nil)
         #expect(f.coordinator.isFinding == false)
+        #expect(f.coordinator.findTarget == nil)
         #expect(f.coordinator.proximity == .lost)
         #expect(f.coordinator.medicIsNearby == false)
         #expect(f.coordinator.showCancelledBanner == false)

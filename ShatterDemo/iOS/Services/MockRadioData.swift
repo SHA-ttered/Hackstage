@@ -34,11 +34,15 @@ final class MockScanner: MedicScanning {
     var onAttendeeToken: ((Data) -> Void)?
     private(set) var starts: [Bool] = []          // relayOnly flag per start
     private(set) var findCount = 0
+    private(set) var findTargets: [UInt32?] = []  // sosID per startFind
     private(set) var medicTokens: [Data] = []
     private(set) var stopCount = 0
 
     func start(relayOnly: Bool) { starts.append(relayOnly) }
-    func startFind() { findCount += 1 }
+    func startFind(sosID: UInt32?) {
+        findCount += 1
+        findTargets.append(sosID)
+    }
     func sendMedicToken(_ token: Data) { medicTokens.append(token) }
     func stop() { stopCount += 1 }
 }

@@ -45,7 +45,7 @@ struct MedicView: View {
                 Button { showingFullFinder = true } label: {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("Finding SOS").font(.headline)
+                            Text(findingTitle(coordinator)).font(.headline)
                             Spacer()
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
                                 .font(.subheadline.weight(.semibold))
@@ -107,7 +107,11 @@ struct MedicView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(incidents.enumerated()), id: \.element.id) { index, incident in
                         if index > 0 { Divider().padding(.leading, 42) }
-                        IncidentRow(incident: incident, isFinding: coordinator.isFinding, onGo: coordinator.startFind)
+                        IncidentRow(
+                            incident: incident,
+                            isTarget: coordinator.isFinding && coordinator.findTarget == incident.sosID,
+                            onGo: { coordinator.startFind(sosID: incident.sosID) }
+                        )
                     }
                 }
                 .background(Self.cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -118,10 +122,10 @@ struct MedicView: View {
     static let cardColor = Color(white: 0.11)
 }
 
-/// One SOS row: zone, SOS number and how long ago, and Go while nobody is being found.
+/// One SOS row: zone, SOS number and how long ago, and Go (or "Finding" for the one being found).
 private struct IncidentRow: View {
     let incident: Incident
-    let isFinding: Bool
+    let isTarget: Bool
     let onGo: () -> Void
 
     var body: some View {
@@ -145,7 +149,11 @@ private struct IncidentRow: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if p.isAlerting && !isFinding {
+            if p.isAlerting && isTarget {
+                Text("Finding")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            } else if p.isAlerting {
                 Button("Go", action: onGo)
                     .font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
@@ -188,7 +196,7 @@ struct FullScreenFinder: View {
         let backdrop = FinderBackdrop(reading: coordinator.uwbReading)
         VStack(spacing: 0) {
             ZStack {
-                Text("Finding SOS").font(.headline)
+                Text(findingTitle(coordinator)).font(.headline)
                 HStack {
                     Button { dismiss() } label: {
                         Text("Done")
@@ -203,6 +211,8 @@ struct FullScreenFinder: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
+            zoneChips
+                .padding(.top, 16)
             Spacer(minLength: 16)
             FinderReadout(proximity: coordinator.proximity, reading: coordinator.uwbReading)
                 .padding(.horizontal, 24)
@@ -214,6 +224,46 @@ struct FullScreenFinder: View {
         .environment(\.colorScheme, backdrop.isBright ? .light : .dark)
         .animation(.easeInOut(duration: 0.9), value: backdrop)
     }
+}
+
+extension FullScreenFinder {
+    /// One chip per active SOS; tapping one switches the search to it.
+    private var zoneChips: some View {
+        let alerting = coordinator.incidents.filter { IncidentPresentation(incident: $0).isAlerting }
+        return HStack(spacing: 8) {
+            ForEach(alerting) { incident in
+                let isSelected = coordinator.findTarget == incident.sosID
+                Button { coordinator.startFind(sosID: incident.sosID) } label: {
+                    Text(chipLabel(incident, among: alerting))
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 40)
+                        .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
+                        .background(isSelected ? Color.primary : Color.primary.opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.9), value: coordinator.findTarget)
+    }
+
+    /// Zone name, plus the SOS number when two active SOS share a zone.
+    private func chipLabel(_ incident: Incident, among incidents: [Incident]) -> String {
+        let zone = VenueMap.zone(incident.originZone)?.name ?? "?"
+        let sameZone = incidents.filter { $0.originZone == incident.originZone }.count > 1
+        return sameZone ? "\(zone) \(IncidentPresentation(incident: incident).title.replacingOccurrences(of: "SOS ", with: ""))" : zone
+    }
+}
+
+/// "Finding SOS in Pit B" for a targeted SOS, "Finding SOS" otherwise.
+@MainActor
+private func findingTitle(_ coordinator: AppCoordinator) -> String {
+    guard let target = coordinator.findTarget,
+          let incident = coordinator.incidents.first(where: { $0.sosID == target }),
+          let zone = VenueMap.zone(incident.originZone)
+    else { return "Finding SOS" }
+    return "Finding SOS in \(zone.name)"
 }
 
 /// Background of the full-screen finder, from the UWB reading only (Bluetooth stays black).
