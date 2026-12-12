@@ -1,82 +1,141 @@
 import SwiftUI
 import CoreBluetooth
 
-/// App shell: segmented role switcher, status pills, Demo Reset, and the role's screen.
+/// App shell: one tab per role, a large title with the radio status line, the zone and demo menus,
+/// and the full-screen SOS layer above the Attendee tab.
 struct RootView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @ObservedObject var engine: ShowTimelineEngine
     @ObservedObject var bridge: PresentationBridgeService
+    @State private var showingShowControls = false
+    @State private var deckURL = PresentationBridgeService.defaultURL
+    @State private var sosButtonFrame: CGRect = .zero
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 12) {
-                rolePicker
-                StatusPillRow(pills: StatusPill.pills(
-                    bluetoothOn: CBManager.authorization != .denied,
-                    watchReachable: coordinator.watch.isReachable,
-                    uwbSupported: coordinator.uwb.isSupported
-                ))
-                if coordinator.role != .medic { zonePicker }
-                roleScreen
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(.horizontal)
-            .navigationTitle("Shatter")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                Button("Demo Reset", role: .destructive) {
-                    engine.reset()
-                    coordinator.demoReset()
+        TabView(selection: Binding(get: { coordinator.role }, set: { coordinator.select(role: $0) })) {
+            ForEach(AppRole.allCases) { role in
+                NavigationStack {
+                    roleScreen(role)
+                        .navigationTitle(role.title)
+                        .navigationBarTitleDisplayMode(.large)
+                        .toolbar { toolbar(for: role) }
                 }
+                .tabItem { Label(role.title, systemImage: role.tabSymbol) }
+                .tag(role)
             }
         }
-    }
-
-    private var rolePicker: some View {
-        Picker("Role", selection: Binding(get: { coordinator.role }, set: { coordinator.select(role: $0) })) {
-            ForEach(AppRole.allCases, id: \.self) { Text($0.title).tag($0) }
+        .environment(\.sosButtonFrameReporter, { sosButtonFrame = $0 })
+        .overlay {
+            if coordinator.role == .attendee {
+                SOSScreenOverlay(
+                    state: coordinator.sosState,
+                    buttonFrame: sosButtonFrame,
+                    medicIsNearby: coordinator.medicIsNearby,
+                    onEvent: coordinator.handle,
+                    onMedicNearbyTapped: coordinator.attendeeOpenedFromNotification
+                )
+            }
         }
-        .pickerStyle(.segmented)
-    }
-
-    private var zonePicker: some View {
-        Picker("Zone", selection: Binding(get: { coordinator.zoneID }, set: { coordinator.select(zone: $0) })) {
-            ForEach(VenueMap.zones) { Text($0.name).tag($0.id) }
+        .sheet(isPresented: $showingShowControls) {
+            ShowControlsSheet(engine: engine, bridge: bridge, deckURL: $deckURL)
+                .environmentObject(coordinator)
         }
-        .pickerStyle(.menu)
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder
-    private var roleScreen: some View {
-        switch coordinator.role {
-        case .attendee:
-            AttendeeView(engine: engine, bridge: bridge)
-        case .steward:
-            StewardView(
-                packets: coordinator.relayedPackets,
-                zoneName: VenueMap.zone(coordinator.zoneID)?.name ?? "?"
-            )
-        case .medic:
-            MedicView()
+    private func roleScreen(_ role: AppRole) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            StatusPillRow(pills: StatusPill.pills(
+                bluetoothOn: CBManager.authorization != .denied,
+                watchReachable: coordinator.watch.isReachable,
+                uwbSupported: coordinator.uwb.isSupported
+            ))
+            .padding(.horizontal)
+            switch role {
+            case .attendee:
+                AttendeeView(engine: engine, bridge: bridge)
+            case .steward:
+                StewardView(
+                    packets: coordinator.relayedPackets,
+                    zoneName: VenueMap.zone(coordinator.zoneID)?.name ?? "?"
+                )
+                .padding(.horizontal)
+            case .medic:
+                MedicView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    @ToolbarContentBuilder
+    private func toolbar(for role: AppRole) -> some ToolbarContent {
+        if role != .medic {
+            ToolbarItem(placement: .topBarLeading) { zoneMenu }
+        }
+        ToolbarItem(placement: .topBarTrailing) { demoMenu(for: role) }
+    }
+
+    private var zoneMenu: some View {
+        Menu {
+            Picker("Zone", selection: Binding(get: { coordinator.zoneID }, set: { coordinator.select(zone: $0) })) {
+                ForEach(VenueMap.zones) { Text($0.name).tag($0.id) }
+            }
+        } label: {
+            Label(VenueMap.zone(coordinator.zoneID)?.name ?? "Zone", systemImage: "mappin.and.ellipse")
+                .labelStyle(.titleAndIcon)
+        }
+        .accessibilityLabel("Zone")
+        .accessibilityValue(VenueMap.zone(coordinator.zoneID)?.name ?? "")
+    }
+
+    private func demoMenu(for role: AppRole) -> some View {
+        Menu {
+            if role == .attendee {
+                Button { showingShowControls = true } label: {
+                    Label("Show controls", systemImage: "music.note.list")
+                }
+            }
+            if role == .medic {
+                Toggle(isOn: Binding(get: { coordinator.relayOnlyMode }, set: { coordinator.setRelayOnly($0) })) {
+                    Label("Relay-only (prove the mesh)", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                engine.reset()
+                coordinator.demoReset()
+            } label: {
+                Label("Demo Reset", systemImage: "arrow.counterclockwise")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("Demo menu")
+    }
+}
+
+private extension AppRole {
+    var tabSymbol: String {
+        switch self {
+        case .attendee: "person.fill"
+        case .steward: "antenna.radiowaves.left.and.right"
+        case .medic: "cross.case.fill"
         }
     }
 }
 
-/// BLE / Watch / UWB readiness chips.
+/// BLE / Watch / UWB readiness as one quiet line under the title; anything not ready is orange.
 struct StatusPillRow: View {
     let pills: [StatusPill]
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(pills, id: \.label) { pill in
-                Text(pill.label)
-                    .font(.caption.bold())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(pill.isOK ? Color.green.opacity(0.2) : Color.red.opacity(0.2), in: Capsule())
-                    .foregroundStyle(pill.isOK ? Color.green : Color.red)
-            }
+        pills.enumerated().reduce(Text("")) { line, item in
+            let separator = item.offset == 0 ? Text("") : Text("  ·  ")
+            return line + separator + Text(item.element.label)
+                .foregroundStyle(item.element.isOK ? Color.secondary : Color.orange)
         }
+        .font(.footnote)
         .accessibilityElement(children: .combine)
     }
 }
