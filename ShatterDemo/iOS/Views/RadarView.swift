@@ -6,6 +6,8 @@ struct RadarView: View {
     let level: ProximityLevel
     /// Smaller layout for the Medic card; the full-screen finder uses the default.
     var compact: Bool = false
+    /// The "Bluetooth · …" line under the full layout; the Medic's SOS page leaves it out.
+    var showsFootnote: Bool = true
 
     private var heat: Color {
         switch level {
@@ -40,16 +42,17 @@ struct RadarView: View {
         VStack(spacing: compact ? 12 : 20) {
             dartboard(size: compact ? 150 : 300)
             if compact {
-                HStack(alignment: .lastTextBaseline) {
+                // Word and hint centred under the dartboard, one under the other (not at opposite edges).
+                VStack(spacing: 2) {
                     Text(level.label)
                         .font(.system(size: 34, weight: .bold, design: .rounded))
                         .foregroundStyle(heat)
-                    Spacer(minLength: 8)
                     Text(hint)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
                 }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             } else {
                 VStack(spacing: 4) {
                     Text(level.label)
@@ -61,11 +64,13 @@ struct RadarView: View {
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
-                Text("Bluetooth · distance shows once you're in UWB range")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 8)
+                if showsFootnote {
+                    Text("Bluetooth · distance shows once you're in UWB range")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 8)
+                }
             }
         }
         .animation(.easeInOut(duration: 0.4), value: level)

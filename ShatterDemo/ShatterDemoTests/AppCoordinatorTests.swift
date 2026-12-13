@@ -341,6 +341,17 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.medicIsNearby == false)
     }
 
+    @Test("the attendee ranges without camera assistance: only the medic needs a direction")
+    func attendeeRunsWithoutDirection() {
+        let f = CoordinatorFixture()
+        f.triggerSOSFromPhone()
+        f.beacon.onMedicToken?(Data([9, 9]))
+
+        f.coordinator.attendeeOpenedFromNotification()
+
+        #expect(f.uwb.runFindsDirection == [false])
+    }
+
     @Test("with the app on screen, a medic token starts UWB at once, without banner or notification")
     func medicTokenAutoRunsWhenActive() {
         let f = CoordinatorFixture()
@@ -367,6 +378,49 @@ struct AppCoordinatorTests {
         f.beacon.onMedicToken?(Data([7, 7]))
 
         #expect(f.uwb.runTokens == [Data([9, 9]), Data([7, 7])])
+    }
+
+    @Test("a long SOS whose UWB session was reset serves the new token and ranges again with the medic's")
+    func attendeeTokenRefreshAfterReset() {
+        let f = CoordinatorFixture()
+        f.appState.isActive = true
+        f.triggerSOSFromPhone()
+        f.beacon.onMedicToken?(Data([9, 9]))
+        let newToken = Data([0xEE, 0xFF])
+
+        f.uwb.onLost?()                 // timeout: same session, nothing to do
+        f.uwb.token = newToken
+        f.uwb.onLost?()                 // invalidated: the next session has a new token
+
+        #expect(f.beacon.attendeeTokens == [CoordinatorFixture.attendeeToken, newToken])
+        #expect(f.uwb.runTokens == [Data([9, 9]), Data([9, 9])])
+    }
+
+    @Test("a reset UWB session in the background serves the new token; the notification tap ranges again")
+    func attendeeTokenRefreshInBackground() {
+        let f = CoordinatorFixture()
+        f.triggerSOSFromPhone()
+        f.beacon.onMedicToken?(Data([9, 9]))
+        f.uwb.token = Data([0xEE, 0xFF])
+
+        f.uwb.onLost?()
+        #expect(f.beacon.attendeeTokens == [CoordinatorFixture.attendeeToken, Data([0xEE, 0xFF])])
+        #expect(f.uwb.runTokens.isEmpty)
+
+        f.coordinator.attendeeOpenedFromNotification()
+        #expect(f.uwb.runTokens == [Data([9, 9])])
+    }
+
+    @Test("without an SOS on, a lost UWB peer doesn't touch the beacon")
+    func noRefreshWithoutSOS() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind()
+        f.uwb.token = Data([0xEE, 0xFF])
+
+        f.uwb.onLost?()
+
+        #expect(f.beacon.attendeeTokens.isEmpty)
     }
 
     // MARK: steward / medic
@@ -464,6 +518,28 @@ struct AppCoordinatorTests {
         f.scanner.onAttendeeToken?(token)
 
         #expect(f.uwb.runTokens == [token])
+    }
+
+    @Test("the medic ranges with camera assistance, so the arrow can show a direction")
+    func medicRunsWithDirection() {
+        let f = CoordinatorFixture()
+        f.coordinator.select(role: .medic)
+        f.coordinator.startFind()
+
+        f.scanner.onAttendeeToken?(Data([7, 7, 7]))
+
+        #expect(f.uwb.runFindsDirection == [true])
+    }
+
+    @Test("becoming the medic asks for the camera up front (direction needs it), the attendee never does")
+    func medicPreparesDirection() {
+        let f = CoordinatorFixture()
+        f.triggerSOSFromPhone()
+        #expect(f.uwb.prepareDirectionCount == 0)
+
+        f.coordinator.select(role: .medic)
+
+        #expect(f.uwb.prepareDirectionCount == 1)
     }
 
     @Test("UWB updates set the reading")

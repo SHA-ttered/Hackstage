@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import os
 
 /// Single source of truth on iOS. Owns role, SOS state, incidents, radar/UWB state and saved songs,
 /// and wires the services together (they report back through closures).
@@ -50,8 +51,11 @@ final class AppCoordinator: ObservableObject {
     /// Whether the app is on screen. Then a medic token starts UWB at once, without the "Medic is close"
     /// tap, so ranging and the camera calibration start while the medic is still walking over.
     private let isAppActive: @MainActor () -> Bool
+    private let uwbLogger = Logger(subsystem: "com.shatter.demo", category: "UWB")
     /// The medic token UWB was last started with, so a repeated token write doesn't restart ranging.
     private var autoRunToken: Data?
+    /// The attendee UWB token the beacon serves right now (what the medic reads).
+    private var servedToken: Data?
     private var activePacket: SOSPacket?
     private var medicToken: Data?
     private var rssiFilter = RSSIFilter()
@@ -101,7 +105,7 @@ final class AppCoordinator: ObservableObject {
             updateLocation()
         }
         scanner.onRSSI = { [weak self] rssi in self?.updateProximity(rssi) }
-        scanner.onAttendeeToken = { [weak self] token in self?.uwb.run(peerToken: token) }
+        scanner.onAttendeeToken = { [weak self] token in self?.uwb.run(peerToken: token, findsDirection: true) }
         scanner.onObservations = { [weak self] records in records.forEach { self?.ingest($0) } }
         scanner.onOriginRSSI = { [weak self] rssi in self?.rssiRecorder.add(receiver: "Medic", kind: .raw, rssi: rssi) }
         relay.onOriginRSSI = { [weak self] rssi in
@@ -114,6 +118,7 @@ final class AppCoordinator: ObservableObject {
         uwb.onLost = { [weak self] in
             self?.uwbReading = nil
             self?.uwbCoaching = nil
+            self?.refreshAttendeeToken()
         }
         scanner.onSignalLost = { [weak self] in
             self?.rssiFilter = RSSIFilter()
@@ -136,6 +141,7 @@ final class AppCoordinator: ObservableObject {
         case .steward:
             relay.start(zone: zoneID, name: "Steward \(zoneID)")
         case .medic:
+            uwb.prepareDirection()
             scanner.start(relayOnly: relayOnlyMode)
             relay.startForwarding(zone: zoneID, name: "Medic")
             nodes.start()
@@ -262,8 +268,9 @@ final class AppCoordinator: ObservableObject {
     /// Attendee tapped "Medic is close": runs UWB with the stored medic token, clears `medicIsNearby`.
     func attendeeOpenedFromNotification() {
         medicIsNearby = false
+        refreshAttendeeToken()
         guard let medicToken else { return }
-        uwb.run(peerToken: medicToken)
+        uwb.run(peerToken: medicToken, findsDirection: false)
     }
 
     /// A show cue from `ShowTimelineEngine` / `PresentationBridgeService`: store it and forward to the watch.
@@ -302,6 +309,7 @@ final class AppCoordinator: ObservableObject {
         showCancelledBanner = false
         beacon.start(packet: packet)
         if let token = uwb.localToken() {
+            servedToken = token
             beacon.setAttendeeToken(token)
         }
     }
@@ -319,7 +327,9 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func medicArrived(token: Data) {
+        uwbLogger.notice("Attendee got medic UWB token (\(token.count) B), app active \(self.isAppActive())")
         medicToken = token
+        refreshAttendeeToken()
         if case .active(let sosID) = sosState {
             watch.send(.medicNearby(sosID: sosID))
         }
@@ -328,11 +338,24 @@ final class AppCoordinator: ObservableObject {
             medicIsNearby = false
             guard autoRunToken != token else { return }
             autoRunToken = token
-            uwb.run(peerToken: token)
+            uwb.run(peerToken: token, findsDirection: false)
             return
         }
         medicIsNearby = true
         notifier.postMedicNearby()
+    }
+
+    /// Attendee with an SOS on: iOS can end the UWB session while the SOS stays on (a long SOS), and the
+    /// next session has a new token. Then the beacon must serve the new token (the medic re-reads it), and
+    /// ranging must run again with the medic's token. No change while the session is the same one.
+    private func refreshAttendeeToken() {
+        guard case .active = sosState, let token = uwb.localToken(), token != servedToken else { return }
+        servedToken = token
+        beacon.setAttendeeToken(token)
+        autoRunToken = nil
+        guard let medicToken, isAppActive() else { return }
+        autoRunToken = medicToken
+        uwb.run(peerToken: medicToken, findsDirection: false)
     }
 
     private func upsertRelayed(_ packet: SOSPacket) {
@@ -418,6 +441,7 @@ final class AppCoordinator: ObservableObject {
         activePacket = nil
         medicToken = nil
         autoRunToken = nil
+        servedToken = nil
         medicIsNearby = false
         showCancelledBanner = false
         incidents = []

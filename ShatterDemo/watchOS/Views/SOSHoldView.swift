@@ -99,7 +99,7 @@ struct SOSHoldView: View {
                 }
                 Spacer()
                 if isIdle {
-                    Text("Press and hold for help")
+                    Text("Hold for help")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 12)
@@ -174,10 +174,9 @@ struct SOSHoldView: View {
                         .frame(width: 8, height: 8)
                         .scaleEffect(pulseBeacon ? 1.25 : 0.85)
                         .opacity(pulseBeacon ? 1 : 0.55)
-                    Text("SOS ACTIVE")
+                    Text("SOS sent")
                         .font(.caption2.weight(.bold))
-                        .tracking(0.6)
-                        .foregroundStyle(Self.sosRed)
+                        .foregroundStyle(Color(hex: "#FF453A"))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -188,11 +187,11 @@ struct SOSHoldView: View {
             Spacer(minLength: 2)
 
             VStack(spacing: 4) {
-                Text("Help is on the way")
+                Text(medicIsNearby ? "Look up and wave" : "Help is on the way")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
-                Text(medicIsNearby ? "Open your phone now" : "Beacon broadcasting")
+                Text(medicIsNearby ? "Open your phone so they can find you" : "Keep your phone with you")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -206,7 +205,7 @@ struct SOSHoldView: View {
             } label: {
                 Text("I'm OK")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.black)   // black on green: white was 2:1 (AGENTS.md UI rules)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(Color.green, in: Capsule())

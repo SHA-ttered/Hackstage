@@ -193,6 +193,25 @@ struct MedicScannerHelperTests {
             now: base.addingTimeInterval(now)
         ) == expected)
     }
+
+    @Test("after the swap, the followed SOS phone's UWB token is read again with the packet")
+    func refreshReads() {
+        let origin = CBUUID(string: GATTProfile.sosOriginService)
+        let packet = CBUUID(string: GATTProfile.packetCharacteristic)
+        let token = CBUUID(string: GATTProfile.niTokenCharacteristic)
+        #expect(MedicScannerService.readCharacteristics(for: origin) == [packet])
+        #expect(MedicScannerService.readCharacteristics(for: origin, refreshingToken: true) == [packet, token])
+        #expect(MedicScannerService.readCharacteristics(for: CBUUID(string: GATTProfile.sosRelayService), refreshingToken: true)
+                == [packet, CBUUID(string: GATTProfile.observationsCharacteristic)])
+    }
+
+    @Test("only a new, non-empty attendee token restarts UWB", arguments: [
+        (Data([1, 2]), nil, true), (Data([1, 2]), Data([1, 2]), false),
+        (Data([3, 4]), Data([1, 2]), true), (Data(), nil, false),
+    ] as [(Data, Data?, Bool)])
+    func newToken(value: Data, delivered: Data?, expected: Bool) {
+        #expect(MedicScannerService.isNewAttendeeToken(value, delivered: delivered) == expected)
+    }
 }
 
 @MainActor
@@ -237,5 +256,28 @@ struct UWBHelperTests {
     func rejectsOtherArchive() throws {
         let data = try NSKeyedArchiver.archivedData(withRootObject: "hello" as NSString, requiringSecureCoding: true)
         #expect(!UWBFinderService.isValidToken(data))
+    }
+}
+
+@MainActor
+@Suite("UWBFinderService run rule")
+struct UWBRunRuleTests {
+    private let token = Data([1, 2, 3])
+
+    @Test("skips a run only while the live session is ranging with the same peer token")
+    func skipsSameTokenWhileRanging() {
+        #expect(UWBFinderService.shouldSkipRun(peerToken: token, runningPeerToken: token, hasSession: true, isRanging: true))
+    }
+
+    @Test("runs again once ranging stopped (peer lost, suspended), even with the same token")
+    func rerunsAfterRangingStopped() {
+        #expect(!UWBFinderService.shouldSkipRun(peerToken: token, runningPeerToken: token, hasSession: true, isRanging: false))
+    }
+
+    @Test("runs with a new peer token or without a session")
+    func runsWithNewTokenOrNoSession() {
+        #expect(!UWBFinderService.shouldSkipRun(peerToken: Data([9]), runningPeerToken: token, hasSession: true, isRanging: true))
+        #expect(!UWBFinderService.shouldSkipRun(peerToken: token, runningPeerToken: token, hasSession: false, isRanging: true))
+        #expect(!UWBFinderService.shouldSkipRun(peerToken: token, runningPeerToken: nil, hasSession: true, isRanging: false))
     }
 }

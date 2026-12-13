@@ -2,9 +2,9 @@ import SwiftUI
 import UIKit
 import CoreHaptics
 
-/// Attendee screen: the SOS button and the status banners.
-/// The full-screen hold / countdown / beacon is drawn by `SOSScreenOverlay` (added by `RootView`),
-/// and the show controls and saved songs moved to `ShowControlsSheet` (demo menu).
+/// Attendee (User app) screen: a plain heading, the SOS button and the status banners. No technical words.
+/// The full-screen hold / countdown / SOS page is drawn by `SOSScreenOverlay` (added by `RootView`),
+/// and the show controls and saved songs live in `ShowControlsSheet` (demo menu, demo build only).
 struct AttendeeView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @ObservedObject var engine: ShowTimelineEngine
@@ -12,18 +12,33 @@ struct AttendeeView: View {
 
     var body: some View {
         let isIdle = coordinator.sosState == .idle
-        VStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Need help?")
+                    .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("Press and hold the button for 3 seconds. A medic will come to you.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 8)
+            .opacity(isIdle ? 1 : 0)
             banners
             Spacer(minLength: 24)
             PhoneSOSButton(state: coordinator.sosState, onEvent: coordinator.handle)
-            Text("Press and hold for help")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .opacity(isIdle ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: isIdle)
+                .frame(maxWidth: .infinity)
             Spacer(minLength: 24)
+            Text("Works without internet or mobile signal.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .opacity(isIdle ? 1 : 0)
+                .padding(.bottom, 12)
         }
-        .padding(.horizontal)
+        .animation(.easeOut(duration: 0.25), value: isIdle)
+        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: coordinator.showCancelledBanner)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: coordinator.medicIsNearby)
@@ -283,12 +298,19 @@ enum SOSHapticBeat: Equatable {
 }
 
 /// Full-screen SOS layer above the tab bar: the red circle growing from the button while held,
-/// then the countdown with Cancel, then beacon mode with I'm OK. Sends the same `SOSFlow` events
-/// the old inline buttons did.
+/// then the countdown with Cancel, then the SOS page (beacon mode) with I'm OK. Sends the same
+/// `SOSFlow` events the old inline buttons did.
+/// The SOS page says only what the person needs: "SOS sent", then "Medic is close" (and roughly how far,
+/// once UWB is ranging with the medic). No Bluetooth / UWB / hop details.
 struct SOSScreenOverlay: View {
     let state: SOSState
     let buttonFrame: CGRect
+    /// The medic's token arrived while the app was in the background: a tap starts UWB.
     let medicIsNearby: Bool
+    /// Metres to the medic from this phone's own UWB reading (nil until ranging gives a distance).
+    var medicDistance: Float? = nil
+    /// UWB is ranging with the medic (the app was open, so it started by itself).
+    var isRangingWithMedic: Bool = false
     let onEvent: (SOSFlow.Event) -> Void
     let onMedicNearbyTapped: () -> Void
 
@@ -416,33 +438,42 @@ struct SOSScreenOverlay: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// The medic is close: their token arrived (a tap is still needed) or UWB is already ranging with them.
+    private var medicIsClose: Bool { medicIsNearby || isRangingWithMedic }
+
     private var beaconContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let close = medicIsClose
+        return VStack(alignment: .leading, spacing: 0) {
             Label {
-                Text("Help is on the way")
+                Text(close ? "Medic is close" : "Help is on the way")
             } icon: {
                 Image(systemName: "checkmark").fontWeight(.heavy)
             }
             .font(.headline)
-            .foregroundStyle(Color(hex: "#C4170C"))
+            .foregroundStyle(close ? Color.black : Color(hex: "#C4170C"))
             .padding(.horizontal, 16)
             .frame(minHeight: 40)
-            .background(.white, in: Capsule())
+            .background(close ? Color(hex: "#30D158") : Color.white, in: Capsule())
             .padding(.top, 40)
+            .contentTransition(.opacity)
 
-            Text("Your phone is now a beacon.")
+            Text(close ? "Look up and wave." : "Your phone is now a beacon.")
                 .font(.largeTitle.bold())
                 .padding(.top, 24)
-            Text("Keep it up so the medic can see you easily.")
+                .contentTransition(.opacity)
+            Text(close ? "A medic is walking to you. Keep your phone up." : "Keep it up so the medic can find you.")
                 .font(.title3.weight(.medium))
-                .opacity(0.9)
-                .padding(.top, 16)
+                .padding(.top, 14)
+                .contentTransition(.opacity)
 
-            Spacer()
+            progressCard(close: close)
+                .padding(.top, 32)
+
+            Spacer(minLength: 16)
 
             if medicIsNearby {
                 Button(action: onMedicNearbyTapped) {
-                    Label("Medic is close — tap so they can find you", systemImage: "cross.case.fill")
+                    Label("Tap so the medic can find you", systemImage: "cross.case.fill")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 56)
                 }
@@ -457,9 +488,58 @@ struct SOSScreenOverlay: View {
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 24)
         .padding(.bottom, 24)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: medicIsNearby)
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: close)
+    }
+
+    /// Two plain steps: "SOS sent" (always done), then "Waiting for a medic" → "Medic is close · About 3 m".
+    private func progressCard(close: Bool) -> some View {
+        VStack(spacing: 0) {
+            stepRow(done: true, text: "SOS sent", detail: nil)
+            Divider().overlay(Color.white.opacity(0.18))
+            stepRow(
+                done: close,
+                text: close ? "Medic is close" : "Waiting for a medic",
+                detail: close ? Self.distanceText(medicDistance) : nil
+            )
+        }
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stepRow(done: Bool, text: String, detail: String?) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle().strokeBorder(Color.white, lineWidth: 2.5)
+                if done {
+                    Circle().fill(Color.white)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .heavy))
+                        .foregroundStyle(Color(hex: "#A3150B"))
+                }
+            }
+            .frame(width: 28, height: 28)
+            Text(text).font(.headline)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail)
+                    .font(.headline)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: 64)
+        .animation(.snappy, value: detail)
+    }
+
+    /// "About 3 m" from the UWB distance (whole metres), "Here" under 1 m, nil without a distance.
+    static func distanceText(_ meters: Float?) -> String? {
+        guard let meters, meters.isFinite, meters >= 0 else { return nil }
+        if meters < 1 { return "Here" }
+        return "About \(Int(meters.rounded())) m"
     }
 }
 
@@ -553,19 +633,20 @@ private struct SOSFillCircle: UIViewRepresentable, Equatable {
     }
 }
 
-/// Beacon mode background: bright red, slowly breathing to pale red and back.
+/// Beacon mode background: dark red slowly breathing to SOS red and back. Both keep white text readable
+/// (4.8:1 and 7.9:1); the old pale-red phase did not (AGENTS.md UI rules).
 private struct BeaconPulse: View {
     let reduceMotion: Bool
-    @State private var pale = true
+    @State private var bright = true
 
     var body: some View {
         ZStack {
-            Color(hex: "#FF2A1A")
-            Color(hex: "#FF9A90").opacity(!reduceMotion && pale ? 0.9 : 0)
+            Color(hex: "#A3150B")
+            Color(hex: "#D9301F").opacity(!reduceMotion && bright ? 1 : 0)
         }
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pale = false }
+            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { bright = false }
         }
     }
 }

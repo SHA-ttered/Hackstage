@@ -126,6 +126,8 @@ final class MockUWB: UWBFinding {
     var onLost: (() -> Void)?
     var token: Data?
     private(set) var runTokens: [Data] = []
+    private(set) var runFindsDirection: [Bool] = []
+    private(set) var prepareDirectionCount = 0
     private(set) var stopCount = 0
 
     init(isSupported: Bool = true, token: Data? = Data([0xAB, 0xCD])) {
@@ -136,11 +138,14 @@ final class MockUWB: UWBFinding {
     func localToken() -> Data? { isSupported ? token : nil }
 
     @discardableResult
-    func run(peerToken: Data) -> Bool {
+    func run(peerToken: Data, findsDirection: Bool) -> Bool {
         guard isSupported else { return false }
         runTokens.append(peerToken)
+        runFindsDirection.append(findsDirection)
         return true
     }
+
+    func prepareDirection() { prepareDirectionCount += 1 }
 
     func stop() { stopCount += 1 }
 }

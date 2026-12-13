@@ -265,7 +265,9 @@ struct AmbientPresentationTests {
     @Test("a cue shows its scene colors and name at full brightness")
     func cueWristUp() {
         let p = AmbientPresentation(cue: chorusCue, isLuminanceReduced: false)
-        #expect(p.colorHexes == ["#F59E0B", "#FDE68A"])
+        // The Show Pack's own chorus colors (they were retuned to 3 colors; the old 2-color list went stale).
+        #expect(p.colorHexes == ShowPackData.scene("chorus_gold")?.colorHexes)
+        #expect(p.colorHexes == ["#F59E0B", "#FDE047", "#FEFCE8"])
         #expect(p.sceneName == "Chorus")
         #expect(p.ringOnly == false)
         #expect(p.opacity == 1)
@@ -276,7 +278,7 @@ struct AmbientPresentationTests {
         let p = AmbientPresentation(cue: chorusCue, isLuminanceReduced: true)
         #expect(p.ringOnly)
         #expect(p.opacity == 0.35)
-        #expect(p.colorHexes == ["#F59E0B", "#FDE68A"])
+        #expect(p.colorHexes == ["#F59E0B", "#FDE047", "#FEFCE8"])
     }
 
     @Test("reduced luminance without a cue is still a ring")

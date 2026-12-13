@@ -13,6 +13,8 @@
 #include "node_ble.h"
 #include "node_config.h"
 #include "node_io.h"
+#include "node_lcd.h"
+#include "shatter_lcd_text.h"
 #include "shatter_node_ctrl.h"
 #include "shatter_record.h"
 #include "shatter_rssi_track.h"
@@ -28,6 +30,10 @@ static struct ble_npl_callout s_tick;
 static uint8_t s_seq;
 static uint32_t s_last_adv_ms;
 static uint32_t s_last_log_ms;
+static uint32_t s_last_lcd_ms;
+static uint32_t s_rate_start_ms;
+static unsigned s_packets_this_window; /* on_sos and tick both run on the NimBLE host task */
+static unsigned s_packets_per_s;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / US_PER_MS); }
 
@@ -39,6 +45,28 @@ static const char *led_name(shatter_led_mode_t mode) {
 static void on_sos(const uint8_t addr[6], int8_t rssi) {
     ESP_LOGI(TAG, "raw %s id=%d rssi=%d", NODE_KIND == SHATTER_KIND_DRONE ? "drone" : "anchor", NODE_ID, rssi);
     shatter_rssi_track_add(&s_track, addr, rssi, now_ms());
+    s_packets_this_window++;
+}
+
+/* SOS adverts heard per second, over the last full RATE_PERIOD_MS window. */
+static void update_rate(uint32_t now) {
+    if ((uint32_t)(now - s_rate_start_ms) < RATE_PERIOD_MS) {
+        return;
+    }
+    s_packets_per_s = s_packets_this_window * 1000u / (uint32_t)(now - s_rate_start_ms);
+    s_packets_this_window = 0;
+    s_rate_start_ms = now;
+}
+
+static void update_lcd(uint32_t now, bool has_target, const shatter_rssi_snapshot_t *snap) {
+    if ((uint32_t)(now - s_last_lcd_ms) < LCD_PERIOD_MS) {
+        return;
+    }
+    s_last_lcd_ms = now;
+    char top[SHATTER_LCD_COLS + 1];
+    char bottom[SHATTER_LCD_COLS + 1];
+    shatter_lcd_text(NODE_ID, has_target, snap->rssi, s_packets_per_s, top, bottom);
+    node_lcd_show(top, bottom);
 }
 
 static shatter_record_t build_record(bool has_target, const shatter_rssi_snapshot_t *snap) {
@@ -86,6 +114,8 @@ static void tick(struct ble_npl_event *ev) {
     node_io_poll_buzzer(now);
     node_io_set_led(shatter_led_level(s_out.led, now));
 
+    update_rate(now);
+    update_lcd(now, has_target, &snap);
     if ((uint32_t)(now - s_last_adv_ms) >= ADV_UPDATE_PERIOD_MS) {
         s_last_adv_ms = now;
         refresh_advertisement(has_target, &snap);
@@ -113,6 +143,7 @@ void app_main(void) {
     shatter_ctrl_init(&s_ctrl, NODE_KIND, DRONE_WAYPOINT_COUNT);
     s_out.waypoint = s_ctrl.waypoint;
     node_io_init();
+    node_lcd_init();
 
     uint8_t main_adv[SHATTER_ADV_MAX_LEN];
     size_t len = shatter_build_main_adv(NODE_KIND, NODE_ID, main_adv, sizeof main_adv);

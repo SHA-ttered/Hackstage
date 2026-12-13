@@ -3,3 +3,6 @@
 
 // DEVELOPMENT_TEAM = YOUR_TEAM_ID
 // SHATTER_BUNDLE_ID_PREFIX = com.yourname.shatter
+
+// Which iPhone app to build: DEMO (all roles in tabs), MEDIC or USER.
+// SHATTER_APP = MEDIC

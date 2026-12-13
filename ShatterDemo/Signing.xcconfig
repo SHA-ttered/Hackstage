@@ -6,4 +6,11 @@
 DEVELOPMENT_TEAM = GHQCJH4C2L
 SHATTER_BUNDLE_ID_PREFIX = com.antonia.shatter
 
+// Which iPhone app this build is (read at launch from the Info.plist key `ShatterApp`):
+//   DEMO  = all three roles in tabs (Attendee, Steward, Medic), with the demo menus
+//   MEDIC = the Medic app only: SOS list, then one page per SOS
+//   USER  = the attendee app only: the SOS button, no technical details
+// Override it in LocalSigning.xcconfig, or per build: xcodebuild ... SHATTER_APP=MEDIC
+SHATTER_APP = DEMO
+
 #include? "LocalSigning.xcconfig"

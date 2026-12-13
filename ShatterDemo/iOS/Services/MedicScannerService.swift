@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import os
 
 /// Medic scanner: publishes packet reports (relay and/or direct), drives the RSSI radar in Find mode,
 /// and swaps UWB tokens over GATT once the attendee is close.
@@ -25,6 +26,7 @@ final class MedicScannerService: NSObject, MedicScanning {
     static let signalTimeout: TimeInterval = 6
 
     private var signalWatchdog: Task<Void, Never>?
+    private let logger = Logger(subsystem: "com.shatter.demo", category: "UWB")
     private let reader = BLEPacketReader()
     private var relayOnly = true
     private var isFinding = false
@@ -33,6 +35,8 @@ final class MedicScannerService: NSObject, MedicScanning {
     /// The swap is done only once the attendee's token was read AND the attendee accepted ours;
     /// until then it is retried every `swapRetryInterval`.
     private var attendeeTokenDelivered = false
+    /// The attendee token UWB was last started with; a different one (the SOS phone's UWB was reset) restarts it.
+    private var deliveredAttendeeToken: Data?
     private var medicTokenWritten = false
     private var lastSwapAttempt: Date?
     private var tokensSwapped: Bool { attendeeTokenDelivered && medicTokenWritten }
@@ -54,7 +58,9 @@ final class MedicScannerService: NSObject, MedicScanning {
             self?.read(value, characteristic: characteristic, from: peripheral, service: service)
         }
         reader.onWrite = { [weak self] _, characteristic, succeeded in
-            guard succeeded, characteristic == CBUUID(string: GATTProfile.medicTokenCharacteristic) else { return }
+            guard characteristic == CBUUID(string: GATTProfile.medicTokenCharacteristic) else { return }
+            self?.logger.notice("Medic token write to attendee: \(succeeded ? "ok" : "failed", privacy: .public)")
+            guard succeeded else { return }
             self?.medicTokenWritten = true
         }
         rescan()
@@ -110,10 +116,19 @@ final class MedicScannerService: NSObject, MedicScanning {
     }
 
     /// What to read from an advertiser: relays (steward posts) also serve their own listener record.
-    static func readCharacteristics(for service: CBUUID) -> [CBUUID] {
+    /// `refreshingToken`: the followed SOS phone after the swap, whose UWB token is read again in case it changed.
+    static func readCharacteristics(for service: CBUUID, refreshingToken: Bool = false) -> [CBUUID] {
         let packet = CBUUID(string: GATTProfile.packetCharacteristic)
+        if service == CBUUID(string: GATTProfile.sosOriginService) {
+            return refreshingToken ? [packet, CBUUID(string: GATTProfile.niTokenCharacteristic)] : [packet]
+        }
         guard service == CBUUID(string: GATTProfile.sosRelayService) else { return [packet] }
         return [packet, CBUUID(string: GATTProfile.observationsCharacteristic)]
+    }
+
+    /// Whether a token read from the SOS phone should (re)start UWB: not empty and not the one already used.
+    static func isNewAttendeeToken(_ value: Data, delivered: Data?) -> Bool {
+        !value.isEmpty && value != delivered
     }
 
     /// A steward's `ObservationList`, or nil when it does not decode.
@@ -144,6 +159,7 @@ final class MedicScannerService: NSObject, MedicScanning {
 
     private func resetSwap() {
         attendeeTokenDelivered = false
+        deliveredAttendeeToken = nil
         medicTokenWritten = false
         lastSwapAttempt = nil
     }
@@ -190,9 +206,11 @@ final class MedicScannerService: NSObject, MedicScanning {
         guard !reader.isConnecting(peripheral) else { return }
         if let last = lastRead[id], Date().timeIntervalSince(last) < Self.rereadInterval { return }
         lastRead[id] = Date()
+        let refreshesToken = isFinding && isOrigin && tokensSwapped
+            && Self.followsInFind(knownSOSID: originSOSIDs[id], target: findTarget)
         reader.connect(peripheral, plan: BLEReadPlan(
             service: service,
-            readCharacteristics: Self.readCharacteristics(for: service),
+            readCharacteristics: Self.readCharacteristics(for: service, refreshingToken: refreshesToken),
             write: nil
         ))
     }
@@ -203,9 +221,12 @@ final class MedicScannerService: NSObject, MedicScanning {
             return
         }
         if characteristic == CBUUID(string: GATTProfile.niTokenCharacteristic) {
-            // Start UWB once per Find; a retry that reads the token again must not restart ranging.
-            guard !attendeeTokenDelivered, !value.isEmpty else { return }
+            // Start UWB once per token: a retry or a refresh read of the same token must not restart ranging,
+            // but a new token (iOS reset UWB on the SOS phone during a long SOS) must.
+            guard Self.isNewAttendeeToken(value, delivered: deliveredAttendeeToken) else { return }
+            logger.notice("Medic read attendee UWB token (\(value.count) B), starting UWB")
             attendeeTokenDelivered = true
+            deliveredAttendeeToken = value
             onAttendeeToken?(value)
             return
         }

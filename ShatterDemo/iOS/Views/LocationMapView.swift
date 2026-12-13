@@ -156,7 +156,7 @@ extension LocationAccuracy {
         switch self {
         case .good: Color(hex: "#30D158")
         case .fair: Color(hex: "#FF9F0A")
-        case .rough: Color(hex: "#FF453A")
+        case .rough: Color(white: 0.62)   // grey, not red: red only means an emergency (AGENTS.md UI rules)
         }
     }
 

@@ -14,6 +14,10 @@ struct ShatterDemoApp: App {
         // background (phone locked, app not running) no scene connects, so `onAppear` never runs and
         // the message would find no WCSession delegate.
         let coordinator = services.makeCoordinator()
+        // The Medic and User apps run as one role only (see `AppEdition`); the demo build starts as Attendee.
+        if let role = AppEdition.current.fixedRole, role != coordinator.role {
+            coordinator.select(role: role)
+        }
         services.activate(for: coordinator)
         _coordinator = StateObject(wrappedValue: coordinator)
     }

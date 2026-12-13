@@ -2,13 +2,15 @@ import SwiftUI
 
 /// UWB arrow and live distance, shown once the medic is in UWB range.
 /// Under 1 m (with a heading) it turns into the "You've reached them" check.
-/// The full-screen background that turns green lives in `FullScreenFinder`.
+/// The background that turns green lives in `MedicSOSView` (`FinderBackdrop`).
 struct UWBCompassView: View {
     let reading: UWBReading?
     /// Smaller layout for the Medic card; the full-screen finder uses the default.
     var compact: Bool = false
     /// What the iPhone needs before it can show a direction; replaces "Sweep phone slowly" while there is no heading.
     var coaching: UWBCoaching? = nil
+    /// The "Ultra Wideband · in range" line under the full layout; the Medic's SOS page leaves it out.
+    var showsFootnote: Bool = true
 
     var body: some View {
         let p = CompassPresentation(reading: reading)
@@ -20,17 +22,17 @@ struct UWBCompassView: View {
                 VStack(spacing: 12) {
                     pointer(p, arrived: arrived, size: 120)
                         .frame(height: 150)
-                    HStack(alignment: .lastTextBaseline) {
+                    VStack(spacing: 2) {
                         Text(distance)
                             .font(.system(size: 34, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .contentTransition(.numericText())
-                        Spacer(minLength: 8)
                         Text(direction)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
                     }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
                 }
             } else {
                 VStack(spacing: 24) {
@@ -47,10 +49,12 @@ struct UWBCompassView: View {
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
-                    Text("Ultra Wideband · in range")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 8)
+                    if showsFootnote {
+                        Text("Ultra Wideband · in range")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 8)
+                    }
                 }
             }
         }

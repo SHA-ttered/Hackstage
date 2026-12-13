@@ -70,7 +70,11 @@ protocol UWBFinding: AnyObject {
     /// The archived local `NIDiscoveryToken`, or nil when UWB is unsupported.
     func localToken() -> Data?
     /// Starts ranging with the peer's archived token. Returns false if unsupported or the token is invalid.
-    @discardableResult func run(peerToken: Data) -> Bool
+    /// `findsDirection`: turn on camera assistance, which newer iPhones need for a direction (the medic's
+    /// arrow). The attendee only needs distance, so it ranges without the camera.
+    @discardableResult func run(peerToken: Data, findsDirection: Bool) -> Bool
+    /// Asks for the camera access that direction needs, ahead of the first SOS (no-op once answered).
+    func prepareDirection()
     func stop()
 }
 

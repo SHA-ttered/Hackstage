@@ -44,6 +44,31 @@
 #endif
 #define BUZZER_PASSIVE_FREQ_HZ 2700
 
+/* Optional 16x2 LCD (anchor env = A1: -DHAS_LCD=1). HD44780 in 4-bit mode:
+ * VSS,RW,K -> GND; VDD,A -> 5V (VIN; A via 220 ohm if the module has no resistor); V0 -> pot wiper (contrast);
+ * RS, E, D4..D7 -> the pins below; D0..D3 unconnected. */
+#ifndef HAS_LCD
+#define HAS_LCD 0
+#endif
+#ifndef PIN_LCD_RS
+#define PIN_LCD_RS 18
+#endif
+#ifndef PIN_LCD_E
+#define PIN_LCD_E 19
+#endif
+#ifndef PIN_LCD_D4
+#define PIN_LCD_D4 21
+#endif
+#ifndef PIN_LCD_D5
+#define PIN_LCD_D5 22
+#endif
+#ifndef PIN_LCD_D6
+#define PIN_LCD_D6 23
+#endif
+#ifndef PIN_LCD_D7
+#define PIN_LCD_D7 25
+#endif
+
 /* Timing. */
 #define BLE_SCAN_ITVL_UNITS 160 /* 100 ms in 0.625 ms units */
 #define BLE_SCAN_WINDOW_UNITS 128 /* 80 ms */
@@ -52,5 +77,7 @@
 #define TICK_PERIOD_MS 10         /* button/LED/buzzer poll */
 #define ADV_UPDATE_PERIOD_MS 200  /* record refresh */
 #define LOG_PERIOD_MS 1000
+#define LCD_PERIOD_MS 250         /* LCD refresh (only changed lines are written) */
+#define RATE_PERIOD_MS 1000       /* packets-per-second window */
 
 #endif

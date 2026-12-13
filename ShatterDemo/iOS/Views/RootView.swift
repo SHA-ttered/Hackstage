@@ -1,53 +1,104 @@
 import SwiftUI
 import CoreBluetooth
 
-/// App shell: one tab per role, a large title with the radio status line, the zone and demo menus,
-/// and the full-screen SOS layer above the Attendee tab.
+/// App shell. Which shell depends on the build (`AppEdition`, set by `SHATTER_APP`):
+/// - demo: one tab per role, with the zone and demo menus (the hackathon build);
+/// - medic: the Medic app alone (SOS list, then one page per SOS), with a small operator menu;
+/// - user: the attendee SOS screen alone, no menus and no technical status.
+/// The full-screen SOS layer sits above the Attendee screen in every build that has one.
 struct RootView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @ObservedObject var engine: ShowTimelineEngine
     @ObservedObject var bridge: PresentationBridgeService
+    var edition: AppEdition = .current
     @State private var showingShowControls = false
     @State private var showingRSSITest = false
+    @State private var showingListeners = false
     @State private var deckURL = PresentationBridgeService.defaultURL
     @State private var sosButtonFrame: CGRect = .zero
 
     var body: some View {
-        TabView(selection: Binding(get: { coordinator.role }, set: { coordinator.select(role: $0) })) {
-            ForEach(AppRole.allCases) { role in
-                NavigationStack {
-                    roleScreen(role)
-                        .navigationTitle(role.title)
-                        .navigationBarTitleDisplayMode(.large)
-                        .toolbar { toolbar(for: role) }
+        shell
+            .environment(\.sosButtonFrameReporter, { sosButtonFrame = $0 })
+            .overlay {
+                if coordinator.role == .attendee {
+                    SOSScreenOverlay(
+                        state: coordinator.sosState,
+                        buttonFrame: sosButtonFrame,
+                        medicIsNearby: coordinator.medicIsNearby,
+                        medicDistance: coordinator.uwbReading?.distance,
+                        isRangingWithMedic: coordinator.uwbReading != nil,
+                        onEvent: coordinator.handle,
+                        onMedicNearbyTapped: coordinator.attendeeOpenedFromNotification
+                    )
                 }
-                .tabItem { Label(role.title, systemImage: role.tabSymbol) }
-                .tag(role)
             }
-        }
-        .environment(\.sosButtonFrameReporter, { sosButtonFrame = $0 })
-        .overlay {
-            if coordinator.role == .attendee {
-                SOSScreenOverlay(
-                    state: coordinator.sosState,
-                    buttonFrame: sosButtonFrame,
-                    medicIsNearby: coordinator.medicIsNearby,
-                    onEvent: coordinator.handle,
-                    onMedicNearbyTapped: coordinator.attendeeOpenedFromNotification
+            .sheet(isPresented: $showingRSSITest) {
+                RSSITestView(
+                    recorder: coordinator.rssiRecorder, receiverName: coordinator.rssiReceiverName,
+                    runsPlan: coordinator.role == .medic
                 )
             }
+            .sheet(isPresented: $showingShowControls) {
+                ShowControlsSheet(engine: engine, bridge: bridge, deckURL: $deckURL)
+                    .environmentObject(coordinator)
+            }
+            .sheet(isPresented: $showingListeners) {
+                NavigationStack {
+                    ScrollView {
+                        ListenersPanel(heard: coordinator.heardRecords, venue: coordinator.venue)
+                            .padding()
+                    }
+                    .navigationTitle("Listeners")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingListeners = false }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+            .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private var shell: some View {
+        switch edition {
+        case .demo:
+            TabView(selection: Binding(get: { coordinator.role }, set: { coordinator.select(role: $0) })) {
+                ForEach(AppRole.allCases) { role in
+                    NavigationStack {
+                        roleScreen(role)
+                            .navigationTitle(role.screenTitle)
+                            .navigationBarTitleDisplayMode(role == .attendee ? .inline : .large)
+                            .toolbar { toolbar(for: role) }
+                    }
+                    .tabItem { Label(role.title, systemImage: role.tabSymbol) }
+                    .tag(role)
+                }
+            }
+        case .medic:
+            NavigationStack {
+                MedicView(statusPills: medicPills)
+                    .navigationTitle(AppRole.medic.screenTitle)
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) { demoMenu(for: .medic) }
+                    }
+            }
+        case .user:
+            AttendeeView(engine: engine, bridge: bridge)
         }
-        .sheet(isPresented: $showingRSSITest) {
-            RSSITestView(
-                recorder: coordinator.rssiRecorder, receiverName: coordinator.rssiReceiverName,
-                runsPlan: coordinator.role == .medic
-            )
-        }
-        .sheet(isPresented: $showingShowControls) {
-            ShowControlsSheet(engine: engine, bridge: bridge, deckURL: $deckURL)
-                .environmentObject(coordinator)
-        }
-        .preferredColorScheme(.dark)
+    }
+
+    /// Medic readiness: Bluetooth and UWB only (the Medic has no watch).
+    private var medicPills: [StatusPill] {
+        StatusPill.pills(
+            bluetoothOn: CBManager.authorization != .denied,
+            watchReachable: true,
+            uwbSupported: coordinator.uwb.isSupported
+        ).filter { !$0.label.contains("Watch") }
     }
 
     @ViewBuilder
@@ -58,8 +109,8 @@ struct RootView: View {
             uwbSupported: coordinator.uwb.isSupported
         )
         VStack(alignment: .leading, spacing: 8) {
-            // The Medic screen scrolls, so its status line lives inside the scroll view and moves with it.
-            if role != .medic {
+            // Steward only: attendees see no technical status, and the Medic shows its own bottom line.
+            if role == .steward {
                 StatusPillRow(pills: pills)
                     .padding(.horizontal)
             }
@@ -73,7 +124,7 @@ struct RootView: View {
                 )
                 .padding(.horizontal)
             case .medic:
-                MedicView(statusPills: pills)
+                MedicView(statusPills: pills.filter { !$0.label.contains("Watch") })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -107,6 +158,11 @@ struct RootView: View {
                     Label("Show controls", systemImage: "music.note.list")
                 }
             }
+            if role == .medic {
+                Button { showingListeners = true } label: {
+                    Label("Listeners", systemImage: "dot.radiowaves.left.and.right")
+                }
+            }
             if role != .attendee {
                 Button { showingRSSITest = true } label: {
                     Label("RSSI test", systemImage: "antenna.radiowaves.left.and.right")
@@ -127,6 +183,15 @@ struct RootView: View {
 }
 
 private extension AppRole {
+    /// Navigation title: the Medic screen is the list of emergencies; the Attendee screen has its own heading.
+    var screenTitle: String {
+        switch self {
+        case .attendee: ""
+        case .steward: title
+        case .medic: "Emergencies"
+        }
+    }
+
     var tabSymbol: String {
         switch self {
         case .attendee: "person.fill"
