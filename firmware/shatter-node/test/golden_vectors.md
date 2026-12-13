@@ -40,3 +40,36 @@ FFFF53012A + A = FFFF53012A443322110203C2040C0523001400FF04
 ```
 01 02 + A + B = 0102443322110203C2040C0523001400FF04000000000107B5061400FFFFFFFFFF01
 ```
+
+## ZoneFrame (manufacturer data, 24 bytes, magic 0x5A)
+
+Tests: `test/test_zone_frame/test_zone_frame.c` and `ShatterDemoTests/ZoneFrameTests.swift`.
+
+`[FF FF] company · [5A] magic 'Z' · [01] version · [kind] · [anchorID] · [zoneID] · [seq] · [16-byte body]`
+
+kind 1 = Beacon, body `[0]` = anchor kind (2 = ESP32 anchor), the rest 0. In the scan response it carries
+the AD header `19 FF` (length 25, type 0xFF) in front: 26 bytes.
+
+```
+Beacon, anchor 1, zone 4 (Bar), seq 0x2A:
+FFFF5A01 0101042A 02000000000000000000000000000000
+scan response: 19FF + the 24 bytes above
+```
+
+Zone 0 and ids outside the catalog (1-5) are rejected by both parsers. A zone board alternates Beacon and
+the 0x53 NodeAdvertisement while an SOS is heard (Beacon at least every other 200 ms refresh).
+
+## CheckInRecord (16 bytes) and the CheckIn ZoneFrame (kind 2)
+
+Tests: `test/test_checkin/test_checkin.c` and `ShatterDemoTests/CheckInRecordTests.swift`.
+
+`[0-3] name A-Z · [4] zoneID 1-5 · [5-8] seconds since 2026-01-01Z (LE) · [9-12] sosID or 0 (LE) · [13] hopCount (< 8) · [14] anchorID · [15] 0`
+
+```
+ANNA, zone 4, 3600 s, sosID 0xC0FFEE, hop 2, anchor 1:
+41 4E 4E 41  04  100E0000  EEFFC000  02  01  00
+
+CheckIn frame (kind 2) from board 1, zone 4, seq 0x2A: FFFF5A01 02 01 04 2A + the 16 bytes above
+GATT inbox write: the 16 bytes alone, or a batch [01][count 1-8][count x 16]
+```
+Tie-break (same name and time): higher zoneID wins, then higher sosID (Swift `CheckInStore` knows only the zone).

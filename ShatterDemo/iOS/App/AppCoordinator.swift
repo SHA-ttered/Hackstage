@@ -7,13 +7,26 @@ import os
 @MainActor
 final class AppCoordinator: ObservableObject {
     static let savedSongsKey = "savedSongIDs"
+    /// `UserDefaults` keys for who this phone is (cleared by Demo Reset).
+    static let userNameKey = "userName"
+    static let stationZoneKey = "stationZoneID"
+    /// The own check-in (name, zone, time), kept so a relaunch in the background (a watch SOS) still sends the right origin zone.
+    static let ownCheckInKey = "ownCheckIn"
+    /// The own check-in is re-stamped during an SOS only if an anchor was heard this recently (seconds).
+    static let anchorFreshSeconds: TimeInterval = 15
+    /// While an SOS is active the own check-in is refreshed this often (seconds).
+    static let sosCheckInInterval: TimeInterval = 10
+    /// While the app is on screen the own check-in is pushed to the nearest board this often (seconds).
+    static let checkInPushInterval: TimeInterval = 30
+    /// `UserDefaults` key of the attendee's Safety score (cleared by Demo Reset).
+    static let safetyScoreKey = "safetyScore"
 
     @Published private(set) var role: AppRole = .attendee
     @Published private(set) var sosState: SOSState = .idle
+    private var lastWatchSync: WatchSOSSync?
     @Published private(set) var showCancelledBanner = false
     @Published private(set) var incidents: [Incident] = []
     @Published private(set) var relayedPackets: [SOSPacket] = []
-    @Published private(set) var proximity: ProximityLevel = .lost
     @Published private(set) var uwbReading: UWBReading?
     /// What the medic must do so UWB can give a direction (Camera Assistance); nil when nothing is needed.
     @Published private(set) var uwbCoaching: UWBCoaching?
@@ -26,15 +39,22 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var currentCue: ShowCue?
     @Published private(set) var savedSongIDs: [Int] = []
     @Published private(set) var lastPollVote: (pollID: Int, option: Int)?
-    @Published private(set) var zoneID: UInt8 = 2
-    /// Medic map: where the SOS being located is, from ESP32 nodes and steward phones (nil = nothing to locate).
-    @Published private(set) var location: LocationSnapshot?
-    /// Newest record per listener (drone waypoints share one), for the Medic's Listeners panel.
-    @Published private(set) var heardRecords: [HeardRecord] = []
-    /// Walked RSSI-difference calibration for this room; nil = trilateration only.
-    @Published private(set) var calibration: FingerprintCalibration?
-    /// RSSI test log (not published: see `RSSIRecorder`).
-    let rssiRecorder = RSSIRecorder()
+    /// The zone the anchors put this phone in (or `select(zone:)`); nil until one was heard. No default.
+    @Published private(set) var zoneID: UInt8?
+    /// Everyone's newest zone. Filled by the radio layer (and tests).
+    @Published private(set) var checkIns = CheckInStore()
+    /// Which person sent which SOS. Filled by the radio layer and tests.
+    @Published private(set) var sosNames: [UInt32: UserName] = [:]
+    /// When each station (by zone) was last heard, for the Medic's Stations panel.
+    @Published private(set) var stationHeartbeats: [UInt8: Date] = [:]
+    /// The attendee's own name, typed on first open. Nil until then.
+    @Published private(set) var userName: UserName?
+    /// The area this phone is a Station for. Nil until the Station is set up.
+    @Published private(set) var stationZoneID: UInt8?
+    /// The Medic's own venue plan (display only); nil until one is set up in Venue setup (saved in `UserDefaults`, kept by Demo Reset).
+    @Published private(set) var venueLayout: VenueLayout?
+    /// Points for sharing a fresh location (`SafetyScore`): +10 at most every 5 min. Saved in `UserDefaults`.
+    @Published private(set) var safetyScore: SafetyScore
 
     let beacon: SOSBeaconing
     let relay: StewardRelaying
@@ -42,12 +62,15 @@ final class AppCoordinator: ObservableObject {
     let uwb: UWBFinding
     let watch: WatchSyncing
     let notifier: LocalNotifying
-    let nodes: NodeListening
-    let venue: VenueConfig
+    let anchorScanner: AnchorScanning
+    let checkInPusher: CheckInPushing
 
     private let defaults: UserDefaults
     private let idGenerator: () -> UInt32
-    private let clock: () -> Date
+    let clock: () -> Date
+    private let scheduleRepeating: RepeatingScheduler
+    /// Stops the 10 s own check-in refresh; non-nil while one is running.
+    private var cancelCheckInRefresh: (() -> Void)?
     /// Whether the app is on screen. Then a medic token starts UWB at once, without the "Medic is close"
     /// tap, so ranging and the camera calibration start while the medic is still walking over.
     private let isAppActive: @MainActor () -> Bool
@@ -58,10 +81,15 @@ final class AppCoordinator: ObservableObject {
     private var servedToken: Data?
     private var activePacket: SOSPacket?
     private var medicToken: Data?
-    private var rssiFilter = RSSIFilter()
-    private var observationStore = ObservationStore()
-    private var locationSmoother = LocationSmoother()
-    private var droneWaypoint: UInt8?
+    /// Not `@Published`: Beacons arrive several times a second; only a zone change reaches the views.
+    private var anchorTracker = AnchorTracker()
+    private var lastAnchorHeard: Date?
+    private var isForeground = false
+    /// The anchor the own check-in was first made at (0 = unknown); goes into the record.
+    private var ownAnchorID: UInt8 = 0
+    /// A push to the nearest board is wanted and waits for a heard anchor.
+    private var pushPending = false
+    private var cancelPushTimer: (() -> Void)?
 
     init(
         beacon: SOSBeaconing,
@@ -70,13 +98,13 @@ final class AppCoordinator: ObservableObject {
         uwb: UWBFinding,
         watch: WatchSyncing,
         notifier: LocalNotifying,
-        nodes: NodeListening,
-        venue: VenueConfig = .active,
-        calibration: FingerprintCalibration? = nil,
+        anchorScanner: AnchorScanning,
+        checkInPusher: CheckInPushing? = nil,
         defaults: UserDefaults = .standard,
         idGenerator: @escaping () -> UInt32 = { UInt32.random(in: 1...UInt32.max) },
         clock: @escaping () -> Date = Date.init,
-        isAppActive: @escaping @MainActor () -> Bool = { false }
+        isAppActive: @escaping @MainActor () -> Bool = { false },
+        scheduleRepeating: @escaping RepeatingScheduler = RepeatingTimer.schedule
     ) {
         self.beacon = beacon
         self.relay = relay
@@ -84,14 +112,19 @@ final class AppCoordinator: ObservableObject {
         self.uwb = uwb
         self.watch = watch
         self.notifier = notifier
-        self.nodes = nodes
-        self.venue = venue
-        self.calibration = calibration
+        self.anchorScanner = anchorScanner
+        self.checkInPusher = checkInPusher ?? MockCheckInPusher()
         self.defaults = defaults
         self.idGenerator = idGenerator
         self.clock = clock
         self.isAppActive = isAppActive
+        self.scheduleRepeating = scheduleRepeating
+        safetyScore = SafetyScore.load(from: defaults, key: Self.safetyScoreKey)
+        userName = defaults.string(forKey: Self.userNameKey).flatMap { UserName($0) }
+        stationZoneID = Self.storedStationZone(in: defaults)
         savedSongIDs = defaults.array(forKey: Self.savedSongsKey) as? [Int] ?? []
+        venueLayout = VenueLayoutStorage.load(from: defaults)
+        restoreOwnCheckIn()
         wireServices()
     }
 
@@ -102,34 +135,24 @@ final class AppCoordinator: ObservableObject {
             guard let self else { return }
             incidents = RelayRules.merge(incidents, report)
             if role == .medic { relay.forward(report) }
-            updateLocation()
         }
-        scanner.onRSSI = { [weak self] rssi in self?.updateProximity(rssi) }
         scanner.onAttendeeToken = { [weak self] token in self?.uwb.run(peerToken: token, findsDirection: true) }
-        scanner.onObservations = { [weak self] records in records.forEach { self?.ingest($0) } }
-        scanner.onOriginRSSI = { [weak self] rssi in self?.rssiRecorder.add(receiver: "Medic", kind: .raw, rssi: rssi) }
-        relay.onOriginRSSI = { [weak self] rssi in
-            guard let self else { return }
-            rssiRecorder.add(receiver: rssiReceiverName, kind: .raw, rssi: rssi)
-        }
         uwb.onUpdate = { [weak self] reading in self?.uwbReading = reading }
         uwb.onCoaching = { [weak self] coaching in self?.uwbCoaching = coaching }
-        // A stale UWB reading would keep the compass frozen on screen and hide the live radar.
+        // A stale UWB reading would keep the compass frozen on screen.
         uwb.onLost = { [weak self] in
             self?.uwbReading = nil
             self?.uwbCoaching = nil
             self?.refreshAttendeeToken()
         }
-        scanner.onSignalLost = { [weak self] in
-            self?.rssiFilter = RSSIFilter()
-            self?.proximity = .lost
-        }
         watch.onMessage = { [weak self] message in self?.receive(message) }
-        nodes.onRecord = { [weak self] record in self?.ingest(record) }
+        anchorScanner.onSighting = { [weak self] sighting in self?.hear(sighting) }
+        anchorScanner.onCheckIn = { [weak self] record in self?.receive(record: record) }
     }
 
     /// Stops every radio, then starts the ones the role needs:
-    /// attendee → nothing (beacon starts on SOS); steward → `relay.start(zone:name: "Steward <zoneID>")`;
+    /// attendee → nothing (beacon starts on SOS); steward (the "Station" screen) → `relay.start(zone:name: "Steward <zone>")`
+    /// in the station area (the attendee zone until one is chosen);
     /// medic → `scanner.start(relayOnly:)` + `relay.startForwarding(zone:name: "Medic")`, so the Medic
     /// also relays every SOS its scanner hears.
     func select(role: AppRole) {
@@ -139,49 +162,268 @@ final class AppCoordinator: ObservableObject {
         case .attendee:
             break
         case .steward:
-            relay.start(zone: zoneID, name: "Steward \(zoneID)")
+            relay.start(zone: relayZoneID, name: relayZoneID == SOSPacket.emptyZone ? "Steward" : "Steward \(relayZoneID)")
+            relay.announceStation(zone: stationZoneID)
         case .medic:
             uwb.prepareDirection()
             scanner.start(relayOnly: relayOnlyMode)
-            relay.startForwarding(zone: zoneID, name: "Medic")
-            nodes.start()
+            relay.startForwarding(zone: relayZoneID, name: "Medic")
         }
+        updateAnchorScanning()
     }
 
-    /// One listener's smoothed view of the SOS beacon (ESP32 node or steward phone). Stored per listener,
-    /// then the SOS being located is re-solved and `location` republished.
-    func ingest(_ record: ObservationRecord) {
-        if record.sampleCount > 0 {
-            rssiRecorder.add(receiver: Self.receiverName(for: record), kind: .smoothed, rssi: Int(record.rssi))
-        }
-        if record.listenerKind == .drone { droneWaypoint = record.waypoint }
-        let heard = HeardRecord(record: record, receivedAt: clock())
-        let others = heardRecords.filter {
-            $0.record.listenerKind != record.listenerKind || $0.record.listenerID != record.listenerID
-        }
-        heardRecords = (others + [heard]).sorted {
-            ($0.record.listenerKind.rawValue, $0.record.listenerID) < ($1.record.listenerKind.rawValue, $1.record.listenerID)
-        }
-        observationStore = observationStore.adding(record, receivedAt: clock())
-        updateLocation()
+    // MARK: - Zone from the ESP32 anchors
+
+    /// The app is on screen (scene phase active) or not. The anchor scanner runs only in the foreground:
+    /// a locked or backgrounded phone can't measure anchors, so it keeps its last zone.
+    func setForeground(_ isForeground: Bool) {
+        guard isForeground != self.isForeground else { return }
+        self.isForeground = isForeground
+        updateAnchorScanning()
+        cancelPushTimer?()
+        cancelPushTimer = nil
+        guard isForeground else { return }
+        cancelPushTimer = scheduleRepeating(Self.checkInPushInterval) { [weak self] in self?.requestPush() }
+        requestPush()
     }
 
-    /// This phone's name in RSSI test logs: "Medic", or "Steward-<zone>" (matching what the Medic logs for it).
-    var rssiReceiverName: String {
-        role == .steward ? "Steward-\(zoneID)" : "Medic"
+    // MARK: - Check-ins through the ESP32 mesh
+
+    /// A CheckIn frame from the mesh (any role). Newest wins, so an older record never replaces a newer one
+    /// (the own entry included); a record with an SOS id also names that SOS.
+    private func receive(record: CheckInRecord) {
+        let result = ingest(checkIn: record.checkIn)
+        if record.sosID != 0 { link(sos: record.sosID, to: record.name) }
+        if record.name == userName, result == .added || result == .replaced { saveOwnCheckIn() }
     }
 
-    private static func receiverName(for record: ObservationRecord) -> String {
-        switch record.listenerKind {
-        case .anchor: "A\(record.listenerID)"
-        case .steward: "Steward-\(record.listenerID)"
-        case .drone: "D\(record.listenerID)"
+    private var ownRecord: CheckInRecord? {
+        ownCheckIn.map { CheckInRecord($0, sosID: activePacket?.sosID ?? 0, anchorID: ownAnchorID) }
+    }
+
+    /// Triggers (zone change, app active, every 30 s, SOS refresh) ask for a push; it goes out as soon as an
+    /// anchor is heard (at once if one is).
+    private func requestPush() {
+        pushPending = true
+        flushPush()
+    }
+
+    private func flushPush() {
+        guard pushPending, isForeground, let record = ownRecord else { return }
+        // Only ESP32 boards have a check-in inbox; station phones are anchors for the zone only.
+        let nearest = anchorTracker.liveReadings(at: clock())
+            .filter { !GATTProfile.isStationAnchor($0.anchorID) }
+            .max { $0.rssi < $1.rssi }
+        guard let nearest, let peripheral = anchorScanner.peripheralID(forAnchor: nearest.anchorID) else { return }
+        pushPending = false
+        checkInPusher.push(record, toPeripheral: peripheral)
+        // A live anchor is heard and the app is on screen: a fresh location share.
+        awardSafetyPoints()
+    }
+
+    /// +`SafetyScore.pointsPerCheckIn` for a fresh location share, at most once per `SafetyScore.minInterval`.
+    /// Publishes and saves only when the score changes.
+    private func awardSafetyPoints() {
+        let next = safetyScore.awarding(at: clock())
+        guard next != safetyScore else { return }
+        safetyScore = next
+        next.save(to: defaults, key: Self.safetyScoreKey)
+    }
+
+    private func updateAnchorScanning() {
+        anchorScanner.stop()
+        anchorTracker = AnchorTracker()
+        guard isForeground else { return }
+        anchorScanner.start()
+    }
+
+    /// One throttled Beacon. Medic and Station only count it as that station's heartbeat; the attendee feeds
+    /// the tracker, and a changed zone becomes `select(zone:)` plus the own check-in.
+    private func hear(_ sighting: AnchorSighting) {
+        guard isForeground else { return }
+        guard role == .attendee else {
+            stationHeard(zoneID: sighting.zoneID)
+            return
         }
+        let now = clock()
+        lastAnchorHeard = now
+        let result = anchorTracker.hearing(sighting, at: now)
+        anchorTracker = result.tracker
+        defer { flushPush() }
+        guard let zone = result.changedZone else { return }
+        ownAnchorID = sighting.anchorID
+        select(zone: zone)
+        // The own check-in comes from a live anchor sighting: a fresh location share.
+        if checkInOwn(zoneID: zone) != nil { awardSafetyPoints() }
+    }
+
+    private func wholeSeconds(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
+
+    private func saveOwnCheckIn() {
+        guard let checkIn = ownCheckIn else { return }
+        defaults.set(
+            ["name": checkIn.name.letters, "zone": Int(checkIn.zoneID), "time": checkIn.time.timeIntervalSince1970],
+            forKey: Self.ownCheckInKey
+        )
+    }
+
+    /// Brings back the saved own check-in when it is the current name's and its zone is in the catalog.
+    private func restoreOwnCheckIn() {
+        guard let userName, let saved = defaults.dictionary(forKey: Self.ownCheckInKey),
+              saved["name"] as? String == userName.letters,
+              let zone = (saved["zone"] as? Int).flatMap({ UInt8(exactly: $0) }),
+              ZoneCatalog.standard.zone(id: zone) != nil,
+              let time = saved["time"] as? Double else { return }
+        checkIns = checkIns.merging(CheckIn(name: userName, zoneID: zone, time: Date(timeIntervalSince1970: time))).store
+        zoneID = zone
+    }
+
+    /// Station heartbeats closer together than this are ignored (no re-render for each one).
+    static let stationHeartbeatMinInterval: TimeInterval = 1
+
+    /// A check-in from the radio layer. Publishes only when the store changes; the result tells the caller
+    /// whether the check-in was stale (the sender should delete its obsolete entry).
+    @discardableResult
+    func ingest(checkIn: CheckIn) -> CheckInMergeResult {
+        let merged = checkIns.merging(checkIn)
+        switch merged.result {
+        case .added, .replaced:
+            checkIns = merged.store
+            syncWatchSOS()
+        case .unchanged, .rejectedStale: break
+        }
+        return merged.result
+    }
+
+    /// Says whose SOS this is. A repeat changes nothing.
+    func link(sos sosID: UInt32, to name: UserName) {
+        guard sosNames[sosID] != name else { return }
+        sosNames = sosNames.merging([sosID: name]) { _, new in new }
+    }
+
+    func name(forSOS sosID: UInt32) -> UserName? {
+        sosNames[sosID]
+    }
+
+    /// The newest check-in of the person who sent this SOS.
+    func checkIn(forSOS sosID: UInt32) -> CheckIn? {
+        sosNames[sosID].flatMap { checkIns.checkIn(for: $0) }
+    }
+
+    /// A station (anchor phone or ESP32) in `zoneID` was heard now. Unknown zones and rapid repeats are ignored.
+    func stationHeard(zoneID: UInt8) {
+        let now = clock()
+        guard ZoneCatalog.standard.zone(id: zoneID) != nil else { return }
+        if let last = stationHeartbeats[zoneID], now.timeIntervalSince(last) < Self.stationHeartbeatMinInterval { return }
+        stationHeartbeats = stationHeartbeats.merging([zoneID: now]) { _, new in new }
+    }
+
+    func setVenueLayout(_ layout: VenueLayout?) {
+        guard layout != venueLayout else { return }
+        venueLayout = layout
+        VenueLayoutStorage.save(layout, to: defaults)
+    }
+
+    /// The Medic's layout, or the default one built from the zone list.
+    var displayLayout: VenueLayout {
+        venueLayout ?? .standard()
     }
 
     /// Attendee / Steward zone for the simulated floorplan.
     func select(zone: UInt8) {
+        guard zone != zoneID else { return }
         zoneID = zone
+    }
+
+    /// The zone the relay announces: the Station's area, else the own check-in zone, else unknown (never a default).
+    private var relayZoneID: UInt8 { stationZoneID ?? ownCheckIn?.zoneID ?? zoneID ?? SOSPacket.emptyZone }
+
+    // MARK: - Identity and own check-in
+
+    func set(userName name: UserName) {
+        guard name != userName else { return }
+        userName = name
+        defaults.set(name.letters, forKey: Self.userNameKey)
+    }
+
+    /// Chooses the Station's area (zones outside the catalog are refused) and restarts the relay when running.
+    func setStationZone(_ zone: UInt8) {
+        guard ZoneCatalog.standard.zone(id: zone) != nil, zone != stationZoneID else { return }
+        stationZoneID = zone
+        defaults.set(Int(zone), forKey: Self.stationZoneKey)
+        if role == .steward { select(role: .steward) }
+    }
+
+    /// This person's newest check-in.
+    var ownCheckIn: CheckIn? {
+        userName.flatMap { checkIns.checkIn(for: $0) }
+    }
+
+    /// The attendee's own zone line ("You're at the Bar", "SOS sent · Bar"); "Finding your area…" before the first check-in.
+    var ownLocation: ZoneLocationPresentation {
+        ZoneLocationPresentation(zoneID: ownCheckIn?.zoneID, checkInTime: ownCheckIn?.time, now: clock(), catalog: .standard)
+    }
+
+    /// "I'm at zone X now" for the own name, with the time now. Nil when there is no name or no such zone.
+    /// The radio layer's roaming result calls this.
+    @discardableResult
+    func checkInOwn(zoneID: UInt8) -> CheckInMergeResult? {
+        guard let userName, ZoneCatalog.standard.zone(id: zoneID) != nil else { return nil }
+        let result = ingest(checkIn: CheckIn(name: userName, zoneID: zoneID, time: wholeSeconds(clock())))
+        saveOwnCheckIn()
+        if result == .added || result == .replaced { requestPush() }
+        return result
+    }
+
+    /// Repeats the newest own check-in with the time now. Never invents an area, and only while an
+    /// anchor was heard in the last `anchorFreshSeconds` (otherwise the phone may have left the area).
+    private func refreshOwnCheckIn() {
+        guard let zone = ownCheckIn?.zoneID, let heard = lastAnchorHeard,
+              clock().timeIntervalSince(heard) <= Self.anchorFreshSeconds else { return }
+        checkInOwn(zoneID: zone)
+    }
+
+    /// An SOS began: name it, and keep the own check-in fresh every `sosCheckInInterval` until it ends.
+    private func beginOwnSOS(sosID: UInt32) {
+        guard let userName else { return }
+        link(sos: sosID, to: userName)
+        refreshOwnCheckIn()
+        guard cancelCheckInRefresh == nil else { return }
+        cancelCheckInRefresh = scheduleRepeating(Self.sosCheckInInterval) { [weak self] in self?.refreshOwnCheckIn() }
+    }
+
+    /// The own zone's name, for the watch caption. Nil before the first check-in.
+    private var ownZoneName: String? {
+        ownCheckIn.flatMap { ZoneCatalog.standard.zone(id: $0.zoneID) }?.name
+    }
+
+    /// Mirrors the active SOS and the own zone name to the watch, only when they differ from what it last got.
+    /// `force` sends even with no zone (the first message of a phone-started SOS).
+    private func syncWatchSOS(force: Bool = false) {
+        guard case .active(let sosID) = sosState else { return }
+        let sync = WatchSOSSync(sosID: sosID, zoneName: ownZoneName)
+        guard sync != lastWatchSync, force || sync.zoneName != nil else { return }
+        lastWatchSync = sync
+        watch.send(.sosStateSync(activeID: sosID, zoneName: sync.zoneName))
+    }
+
+    private struct WatchSOSSync: Equatable {
+        let sosID: UInt32
+        let zoneName: String?
+    }
+
+    private func endOwnSOS() {
+        lastWatchSync = nil
+        cancelCheckInRefresh?()
+        cancelCheckInRefresh = nil
+    }
+
+    private static func storedStationZone(in defaults: UserDefaults) -> UInt8? {
+        (defaults.object(forKey: stationZoneKey) as? Int)
+            .flatMap { UInt8(exactly: $0) }
+            .flatMap { ZoneCatalog.standard.zone(id: $0) }?.id
     }
 
     /// Phone SOS button events. Applies `SOSFlow`:
@@ -195,7 +437,7 @@ final class AppCoordinator: ObservableObject {
             switch effect {
             case .trigger(let sosID):
                 startBeacon(sosID: sosID)
-                watch.send(.sosStateSync(activeID: sosID))
+                syncWatchSOS(force: true)
             case .cancel(let sosID):
                 cancelBeacon(sosID: sosID)
                 watch.send(.sosStateSync(activeID: nil))
@@ -237,7 +479,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     /// Medic "Find": `isFinding = true`, `scanner.startFind(sosID:)`, and hands the local UWB token to the scanner.
-    /// Switching to another SOS while finding stops UWB and clears the old reading and heat first.
+    /// Switching to another SOS while finding stops UWB and clears the old reading first.
     func startFind(sosID: UInt32? = nil) {
         if isFinding {
             uwb.stop()
@@ -245,21 +487,18 @@ final class AppCoordinator: ObservableObject {
         }
         isFinding = true
         findTarget = sosID
-        rssiFilter = RSSIFilter()
-        updateLocation()
         scanner.startFind(sosID: sosID)
         if let token = uwb.localToken() {
             scanner.sendMedicToken(token)
         }
     }
 
-    /// Medic leaves Find mode: stops UWB, clears reading/proximity, restarts normal scanning.
+    /// Medic leaves Find mode: stops UWB, clears the reading, restarts normal scanning.
     func stopFind() {
         isFinding = false
         findTarget = nil
         uwb.stop()
         clearFindState()
-        updateLocation()
         guard role == .medic else { return }
         scanner.stop()
         scanner.start(relayOnly: relayOnlyMode)
@@ -298,15 +537,20 @@ final class AppCoordinator: ObservableObject {
 
     // MARK: - Private
 
+    /// The attendee's zone is the closest anchor's zone (the own check-in); unknown until an anchor was heard.
+    private var sosOriginZone: UInt8 { ownCheckIn?.zoneID ?? ZoneCatalog.unknownZoneID }
+
     private func startBeacon(sosID: UInt32) {
         let packet = SOSPacket(
             sosID: sosID,
             status: .active,
             timestamp: SOSPacket.timestamp(for: clock()),
-            originZone: zoneID
+            originZone: sosOriginZone
         )
         activePacket = packet
         showCancelledBanner = false
+        beginOwnSOS(sosID: sosID)
+        syncWatchSOS()
         beacon.start(packet: packet)
         if let token = uwb.localToken() {
             servedToken = token
@@ -315,10 +559,11 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func cancelBeacon(sosID: UInt32) {
+        endOwnSOS()
         let timestamp = SOSPacket.timestamp(for: clock())
         let base = activePacket?.sosID == sosID
             ? activePacket
-            : SOSPacket(sosID: sosID, status: .active, timestamp: timestamp, originZone: zoneID)
+            : SOSPacket(sosID: sosID, status: .active, timestamp: timestamp, originZone: sosOriginZone)
         guard let base else { return }
         let cancelled = base.cancelled(at: timestamp)
         activePacket = cancelled
@@ -366,64 +611,9 @@ final class AppCoordinator: ObservableObject {
         relayedPackets = relayedPackets.map { $0.sosID == packet.sosID ? packet : $0 }
     }
 
-    private func updateProximity(_ rssi: Double) {
-        rssiFilter = rssiFilter.adding(rssi)
-        let level = ProximityLevel.level(forRSSI: rssiFilter.value, previous: proximity)
-        // Called for every attendee advert; re-publishing the same level re-rendered the screen constantly.
-        if level != proximity { proximity = level }
-    }
-
-    /// The SOS to locate: the one being found, else the only active one; nil when that is ambiguous or none.
-    private var locationTarget: UInt32? {
-        let active = activeSOSIDs
-        if let findTarget, active.contains(findTarget) { return findTarget }
-        return active.count == 1 ? active.first : nil
-    }
-
-    private var activeSOSIDs: Set<UInt32> {
-        Set(incidents.filter { IncidentPresentation(incident: $0).isAlerting }.map(\.sosID))
-    }
-
-    private func updateLocation() {
-        let now = clock()
-        observationStore = observationStore.pruned(now: now)
-        guard let target = locationTarget else {
-            location = nil
-            locationSmoother = LocationSmoother()
-            return
-        }
-        let observations = observationStore.observations(for: target, activeSOSIDs: activeSOSIDs, venue: venue, now: now)
-        if let estimate = locate(target, observations: observations, now: now) {
-            locationSmoother = locationSmoother.updated(with: estimate)
-        } else if locationSmoother.current?.sosID != target {
-            locationSmoother = LocationSmoother()
-        }
-        let snapshot = LocationSnapshot(
-            sosID: target, estimate: observations.isEmpty ? nil : locationSmoother.current,
-            observations: observations, droneWaypoint: droneWaypoint
-        )
-        // Publishing an unchanged value still re-renders every view watching the coordinator.
-        if snapshot != location { location = snapshot }
-    }
-
-    /// Right next to a listener if one hears it very strongly; else fingerprint when this room is calibrated
-    /// and its anchors hear the SOS; trilateration otherwise.
-    private func locate(_ sosID: UInt32, observations: [RangeObservation], now: Date) -> LocationEstimate? {
-        if let close = ProximityLocator.estimate(sosID: sosID, observations: observations, geometry: venue.geometry, now: now) {
-            return close
-        }
-        let fingerprint = calibration.flatMap {
-            FingerprintLocator.estimate(sosID: sosID, observations: observations, calibration: $0, geometry: venue.geometry, now: now)
-        }
-        return fingerprint
-            ?? Trilateration.estimate(sosID: sosID, observations: observations, geometry: venue.geometry, now: now)
-    }
-
     private func clearFindState() {
         uwbReading = nil
         uwbCoaching = nil
-        proximity = .lost
-        rssiFilter = RSSIFilter()
     }
 
     private func stopAllRadios() {
@@ -431,10 +621,22 @@ final class AppCoordinator: ObservableObject {
         relay.stop()
         scanner.stop()
         uwb.stop()
-        nodes.stop()
     }
 
     private func resetLocalState() {
+        endOwnSOS()
+        userName = nil
+        stationZoneID = nil
+        zoneID = nil
+        defaults.removeObject(forKey: Self.userNameKey)
+        defaults.removeObject(forKey: Self.ownCheckInKey)
+        anchorTracker = AnchorTracker()
+        lastAnchorHeard = nil
+        ownAnchorID = 0
+        pushPending = false
+        defaults.removeObject(forKey: Self.stationZoneKey)
+        safetyScore = SafetyScore()
+        defaults.removeObject(forKey: Self.safetyScoreKey)
         beacon.stop()
         uwb.stop()
         sosState = .idle
@@ -451,10 +653,8 @@ final class AppCoordinator: ObservableObject {
         clearFindState()
         currentCue = nil
         lastPollVote = nil
-        observationStore = ObservationStore()
-        locationSmoother = LocationSmoother()
-        droneWaypoint = nil
-        location = nil
-        heardRecords = []
+        checkIns = CheckInStore()
+        sosNames = [:]
+        stationHeartbeats = [:]
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Medic app, first screen: every SOS as a card (tap one to open its page), the cancelled ones under
+/// Medic app, first screen: every active SOS as a card (tap one to open its page), then the always-on
+/// Venue overview (map with anchors, names by zone; SOS zones outlined in red), the cancelled ones under
 /// "Earlier", and a quiet "listening" line at the bottom.
 /// (The Relay-only switch is gone: the Medic always hears SOS phones directly and relays them.)
 struct MedicView: View {
@@ -33,12 +34,21 @@ struct MedicView: View {
                 } else {
                     ForEach(alerting) { incident in
                         NavigationLink(value: MedicSOSRoute(sosID: incident.sosID)) {
-                            MedicSOSCard(incident: incident, label: Self.label(for: incident, among: alerting))
+                            MedicSOSCard(incident: incident, among: alerting)
                         }
                         .buttonStyle(CardPressStyle())
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
+                MedicVenueOverview(
+                    layout: coordinator.displayLayout,
+                    store: coordinator.checkIns,
+                    heartbeats: coordinator.stationHeartbeats,
+                    sosZoneIDs: VenueOverviewPresentation.sosZoneIDs(
+                        incidents: alerting, checkIn: coordinator.checkIn(forSOS:)
+                    )
+                )
+                .padding(.top, 12)
                 if !cancelled.isEmpty {
                     Text("Earlier")
                         .font(.footnote.weight(.semibold))
@@ -107,10 +117,7 @@ struct MedicView: View {
 
     /// Zone name, plus the SOS number when two active SOS share a zone.
     static func label(for incident: Incident, among incidents: [Incident]) -> String {
-        let zone = VenueMap.zone(incident.originZone)?.name ?? "Unknown zone"
-        let sameZone = incidents.filter { $0.originZone == incident.originZone }.count > 1
-        guard sameZone else { return zone }
-        return zone + " " + IncidentPresentation(incident: incident).title.replacingOccurrences(of: "SOS ", with: "")
+        SOSCardPresentation.fallbackLabel(for: incident, among: incidents, catalog: .standard)
     }
 
     static let cardColor = Color(white: 0.11)
@@ -121,21 +128,31 @@ struct MedicSOSRoute: Hashable {
     let sosID: UInt32
 }
 
-/// One active SOS: red dot, zone, how long ago, and a Go pill. The whole card opens the SOS page.
+/// One active SOS: red dot, "ANAA · Bar", how long ago, and a Go pill. The whole card opens the SOS page.
 private struct MedicSOSCard: View {
+    @EnvironmentObject private var coordinator: AppCoordinator
     let incident: Incident
-    let label: String
+    let among: [Incident]
 
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            content(SOSCardPresentation(
+                incident: incident, among: among, name: coordinator.name(forSOS: incident.sosID),
+                checkIn: coordinator.checkIn(forSOS: incident.sosID), now: context.date, catalog: .standard
+            ))
+        }
+    }
+
+    private func content(_ card: SOSCardPresentation) -> some View {
         HStack(spacing: 16) {
             Circle()
                 .fill(Color(hex: "#FF453A"))
                 .frame(width: 12, height: 12)
             VStack(alignment: .leading, spacing: 2) {
-                Text(label)
+                Text(card.title)
                     .font(.title2.weight(.bold))
                     .foregroundStyle(.primary)
-                (Text("SOS · ") + Text(incident.firstSeen, format: .relative(presentation: .named)))
+                Text(card.subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -155,7 +172,7 @@ private struct MedicSOSCard: View {
         .background(MedicView.cardColor, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("SOS in \(label)")
+        .accessibilityLabel(card.accessibilityLabel)
         .accessibilityHint("Opens the finder for this SOS")
     }
 }
@@ -186,8 +203,8 @@ private struct CancelledSOSRow: View {
     }
 }
 
-/// Medic app, one SOS: the room map with the rough area while walking (Cold / Warm / Hot under it),
-/// then, once UWB answers, the map goes and the arrow with metres fills the page. The background turns
+/// Medic app, one SOS: the zone card (name, age, small map) with one plain line under it while walking,
+/// then, once UWB answers, the card shrinks to one line and the arrow fills the page. The background turns
 /// green as the medic closes in, bright green on arrival, with Done to go back to the list.
 /// Opening the page starts finding this SOS; leaving it stops.
 struct MedicSOSView: View {
@@ -199,6 +216,14 @@ struct MedicSOSView: View {
         coordinator.incidents.first { $0.sosID == sosID }
     }
 
+    /// "Go to the Bar. The arrow appears when you're close." until UWB ranges.
+    private var guidanceLine: String? {
+        guard let incident else { return nil }
+        return SOSZonePresentation(
+            incident: incident, checkIn: coordinator.checkIn(forSOS: sosID), now: Date(), catalog: .standard
+        ).guidanceLine(uwbReading: coordinator.uwbReading)
+    }
+
     private var isCancelled: Bool {
         incident.map { !IncidentPresentation(incident: $0).isAlerting } ?? false
     }
@@ -207,28 +232,38 @@ struct MedicSOSView: View {
         let reading = coordinator.uwbReading
         let backdrop = FinderBackdrop(reading: reading)
         let arrived = UWBCompassView.hasArrived(reading)
-        let map = coordinator.location.flatMap { $0.sosID == sosID && reading == nil ? $0 : nil }
+        let compact = SOSZonePresentation.isCompact(uwbReading: reading)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 subtitle
                 if isCancelled {
                     cancelledCard
                 } else {
-                    if let map {
-                        LocationMapCard(snapshot: map, venue: coordinator.venue)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    if let incident {
+                        ZoneCard(
+                            incident: incident, checkIn: coordinator.checkIn(forSOS: sosID),
+                            layout: coordinator.displayLayout, compact: compact
+                        )
                     }
-                    FinderReadout(
-                        proximity: coordinator.proximity, reading: reading, coaching: coordinator.uwbCoaching,
-                        compact: map != nil, showsFootnote: false
-                    )
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, map == nil ? 24 : 0)
+                    if reading != nil {
+                        UWBCompassView(reading: reading, coaching: coordinator.uwbCoaching, showsFootnote: false)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 24)
+                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    } else if let line = guidanceLine {
+                        Text(line)
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 8)
+                            .transition(.opacity)
+                    }
                 }
             }
             .padding(.horizontal)
             .padding(.bottom, 24)
-            .animation(.spring(response: 0.6, dampingFraction: 0.9), value: map == nil)
+            .animation(.spring(response: 0.6, dampingFraction: 0.9), value: compact)
             .animation(.spring(response: 0.5, dampingFraction: 0.9), value: isCancelled)
         }
         .safeAreaInset(edge: .bottom) {
@@ -244,7 +279,7 @@ struct MedicSOSView: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .navigationTitle(VenueMap.zone(incident?.originZone ?? 0)?.name ?? "SOS")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
         .foregroundStyle(.primary)
         .background(backdrop.color.ignoresSafeArea())
@@ -261,6 +296,12 @@ struct MedicSOSView: View {
         .onDisappear {
             if coordinator.findTarget == sosID { coordinator.stopFind() }
         }
+    }
+
+    /// The person's name when known, else the zone, else "SOS".
+    private var title: String {
+        if let name = coordinator.name(forSOS: sosID) { return name.letters }
+        return ZoneCatalog.standard.zone(id: incident?.originZone ?? 0)?.name ?? "SOS"
     }
 
     @ViewBuilder
@@ -286,30 +327,7 @@ struct MedicSOSView: View {
     }
 }
 
-/// Bluetooth heat until a UWB reading arrives, then the arrow (same switch as before).
-struct FinderReadout: View {
-    let proximity: ProximityLevel
-    let reading: UWBReading?
-    var coaching: UWBCoaching? = nil
-    var compact: Bool = false
-    /// The "Bluetooth · …" / "Ultra Wideband · …" line under the full layout.
-    var showsFootnote: Bool = true
-
-    var body: some View {
-        ZStack {
-            if reading != nil {
-                UWBCompassView(reading: reading, compact: compact, coaching: coaching, showsFootnote: showsFootnote)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
-            } else {
-                RadarView(level: proximity, compact: compact, showsFootnote: showsFootnote)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
-            }
-        }
-        .animation(.spring(response: 0.5, dampingFraction: 0.9), value: reading != nil)
-    }
-}
-
-/// Background of the Medic's SOS page, from the UWB reading only (Bluetooth stays black).
+/// Background of the Medic's SOS page, from the UWB reading only (black until it ranges).
 struct FinderBackdrop: Equatable {
     let color: Color
     let isBright: Bool
@@ -336,36 +354,5 @@ private struct CardPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: configuration.isPressed)
-    }
-}
-
-/// Venue floorplan with one pin per incident. (No longer on the Medic screen; `LocationMapView` replaced it.)
-struct FloorplanView: View {
-    static let pinSize: CGFloat = 22
-
-    let incidents: [Incident]
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                RoundedRectangle(cornerRadius: 16).fill(Color.gray.opacity(0.12))
-                ForEach(VenueMap.zones) { zone in
-                    Text(zone.name)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .position(x: zone.x * geo.size.width, y: zone.y * geo.size.height + Self.pinSize)
-                }
-                ForEach(incidents) { incident in
-                    let p = IncidentPresentation(incident: incident)
-                    Circle()
-                        .fill(p.isAlerting ? Color.red : Color.gray)
-                        .frame(width: Self.pinSize, height: Self.pinSize)
-                        .overlay(Circle().stroke(.white, lineWidth: 2))
-                        .position(x: p.pinX * geo.size.width, y: p.pinY * geo.size.height)
-                        .accessibilityLabel("\(p.title), \(p.statusText)")
-                }
-            }
-        }
-        .aspectRatio(1.4, contentMode: .fit)
     }
 }

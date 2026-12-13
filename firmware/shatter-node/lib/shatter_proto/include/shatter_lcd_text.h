@@ -5,9 +5,9 @@
 #include <stdint.h>
 
 /* What a 16x2 character LCD on an anchor shows (pure text, testable natively):
- *   no SOS:  "A2  no SOS      " / "listening...    "
- *   SOS:     "A2 SOS  -63 dBm " / 10-cell signal bar (-100 dBm empty .. -40 full) + "  12/s" packets a second
- * Bar cells use 0xFF, the full block in the HD44780 character ROM. */
+ *   top:     the zone name ("Bar"), or "A3  no zone" when the board has none
+ *   bottom:  "A1  listening..." with no SOS, "SOS  -63dBm 12/s" (signal and packets a second) during one
+ * shatter_lcd_bar_cells maps RSSI to a 10-cell bar (-100 dBm empty .. -40 full) for other displays. */
 
 #define SHATTER_LCD_COLS 16
 #define SHATTER_LCD_BAR_CELLS 10
@@ -18,7 +18,8 @@
 unsigned shatter_lcd_bar_cells(int rssi);
 
 /* Fills `top` and `bottom` with exactly SHATTER_LCD_COLS characters plus NUL. */
-void shatter_lcd_text(uint8_t id, bool has_target, int8_t rssi, unsigned packets_per_s,
+/* `zone_name` may be NULL (no zone). */
+void shatter_lcd_text(uint8_t id, const char *zone_name, bool has_target, int8_t rssi, unsigned packets_per_s,
                       char top[SHATTER_LCD_COLS + 1], char bottom[SHATTER_LCD_COLS + 1]);
 
 #endif

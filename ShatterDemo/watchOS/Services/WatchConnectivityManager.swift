@@ -20,6 +20,8 @@ final class WatchConnectivityManager: ObservableObject {
     @Published private(set) var sosState: SOSState = .idle
     @Published private(set) var currentCue: ShowCue?
     @Published private(set) var medicIsNearby = false
+    /// The attendee's zone name while an SOS is active (nil when unknown or idle).
+    @Published private(set) var sosZoneName: String?
     @Published private(set) var showCancelledBanner = false
     @Published private(set) var savedSongIDs: Set<Int> = []
     @Published private(set) var activePoll: Poll?
@@ -74,8 +76,8 @@ final class WatchConnectivityManager: ObservableObject {
             hasReceivedLiveCue = true
             stopMockConcert()
             applyCue(cue)
-        case .sosStateSync(let activeID):
-            syncSOS(activeID: activeID)
+        case .sosStateSync(let activeID, let zoneName):
+            syncSOS(activeID: activeID, zoneName: zoneName)
         case .medicNearby:
             medicIsNearby = true
             haptics.play(.notification)
@@ -84,6 +86,7 @@ final class WatchConnectivityManager: ObservableObject {
             mockEngine?.reset()
             hasReceivedLiveCue = false
             sosState = .idle
+            sosZoneName = nil
             currentCue = nil
             medicIsNearby = false
             showCancelledBanner = false
@@ -165,7 +168,8 @@ final class WatchConnectivityManager: ObservableObject {
         activePoll = cue.pollID.flatMap(ShowPackData.poll)
     }
 
-    private func syncSOS(activeID: UInt32?) {
+    private func syncSOS(activeID: UInt32?, zoneName: String?) {
+        sosZoneName = activeID == nil ? nil : zoneName
         if let activeID {
             sosState = SOSFlow.next(sosState, .remoteActivated(sosID: activeID), newID: idGenerator).state
             return

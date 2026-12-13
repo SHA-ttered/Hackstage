@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Lets your phone send and relay emergency alerts without internet.</string>
+	<string>Lets your phone find which area of the venue you are in, and send and relay emergency alerts, without internet.</string>
 	<key>NSNearbyInteractionUsageDescription</key>
 	<string>Guides medics to the exact person who requested help.</string>
 	<key>NSCameraUsageDescription</key>

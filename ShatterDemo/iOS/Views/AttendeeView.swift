@@ -10,9 +10,20 @@ struct AttendeeView: View {
     @ObservedObject var engine: ShowTimelineEngine
     @ObservedObject var bridge: PresentationBridgeService
 
+    @State private var showingFriends = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        if coordinator.userName == nil {
+            NameEntryView(onContinue: coordinator.set(userName:))
+        } else {
+            sosScreen
+        }
+    }
+
+    private var sosScreen: some View {
         let isIdle = coordinator.sosState == .idle
-        VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Need help?")
                     .font(.largeTitle.bold())
@@ -28,6 +39,8 @@ struct AttendeeView: View {
             Spacer(minLength: 24)
             PhoneSOSButton(state: coordinator.sosState, onEvent: coordinator.handle)
                 .frame(maxWidth: .infinity)
+            zoneLine.opacity(isIdle ? 1 : 0)
+                .accessibilityHidden(!isIdle)
             Spacer(minLength: 24)
             Text("Works without internet or mobile signal.")
                 .font(.footnote)
@@ -38,10 +51,67 @@ struct AttendeeView: View {
                 .padding(.bottom, 12)
         }
         .animation(.easeOut(duration: 0.25), value: isIdle)
+        .sheet(isPresented: $showingFriends) { friendsSheet }
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: coordinator.showCancelledBanner)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: coordinator.medicIsNearby)
+    }
+
+    /// "You're at the Bar" (or "Finding your area…") and the way to the Friends page.
+    private var zoneLine: some View {
+        VStack(spacing: 8) {
+            Text(coordinator.ownLocation.attendeeLine)
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+            safetyScoreLine
+            Button { showingFriends = true } label: {
+                Label("Friends", systemImage: "person.2")
+                    .font(.headline)
+                    .frame(minHeight: 44)
+            }
+            .disabled(coordinator.sosState != .idle)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 16)
+    }
+
+    /// "Safety score · 120" with a green shield, and how to earn points. Hidden with the zone line during an SOS.
+    private var safetyScoreLine: some View {
+        let score = coordinator.safetyScore
+        return VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "shield.checkered")
+                    .foregroundStyle(Color(hex: "#30D158"))
+                Text(score.line)
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(score.points)))
+            }
+            .font(.subheadline.weight(.semibold))
+            Text(SafetyScore.caption)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .animation(reduceMotion ? nil : .snappy, value: score.points)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(score.accessibilityLabel)
+        .accessibilityHint(SafetyScore.caption)
+    }
+
+    private var friendsSheet: some View {
+        NavigationStack {
+            FriendsView()
+                .navigationTitle("Friends")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showingFriends = false }
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder
@@ -311,6 +381,8 @@ struct SOSScreenOverlay: View {
     var medicDistance: Float? = nil
     /// UWB is ranging with the medic (the app was open, so it started by itself).
     var isRangingWithMedic: Bool = false
+    /// "SOS sent · Bar" (just "SOS sent" until the area is known).
+    var sosLine: String = "SOS sent"
     let onEvent: (SOSFlow.Event) -> Void
     let onMedicNearbyTapped: () -> Void
 
@@ -497,7 +569,7 @@ struct SOSScreenOverlay: View {
     /// Two plain steps: "SOS sent" (always done), then "Waiting for a medic" → "Medic is close · About 3 m".
     private func progressCard(close: Bool) -> some View {
         VStack(spacing: 0) {
-            stepRow(done: true, text: "SOS sent", detail: nil)
+            stepRow(done: true, text: sosLine, detail: nil)
             Divider().overlay(Color.white.opacity(0.18))
             stepRow(
                 done: close,

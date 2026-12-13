@@ -15,6 +15,25 @@ final class FakeAppState {
     var isActive = false
 }
 
+/// Records repeating schedules instead of running them; tests fire `fire()` by hand.
+@MainActor
+final class FakeScheduler {
+    private(set) var intervals: [TimeInterval] = []
+    private(set) var actions: [@MainActor () -> Void] = []
+    private(set) var cancelCount = 0
+
+    var activeCount: Int { intervals.count - cancelCount }
+
+    func schedule(_ interval: TimeInterval, _ action: @escaping @MainActor () -> Void) -> () -> Void {
+        intervals.append(interval)
+        actions.append(action)
+        return { [self] in cancelCount += 1 }
+    }
+
+    /// Runs the most recent action once, like one timer tick.
+    func fire() { actions.last?() }
+}
+
 /// A coordinator wired to fresh recording mocks.
 @MainActor
 struct CoordinatorFixture {
@@ -24,9 +43,10 @@ struct CoordinatorFixture {
     let uwb = MockUWB()
     let watch = MockWatchSync()
     let notifier = MockNotifier()
-    let nodes = MockNodeListener()
+    let anchors = MockAnchorScanner()
     let clock = FakeClock()
     let appState = FakeAppState()
+    let scheduler = FakeScheduler()
     let defaults: UserDefaults
     let coordinator: AppCoordinator
 
@@ -37,10 +57,12 @@ struct CoordinatorFixture {
         self.defaults = defaults
         let clock = self.clock
         let appState = self.appState
+        let scheduler = self.scheduler
         coordinator = AppCoordinator(
             beacon: beacon, relay: relay, scanner: scanner, uwb: uwb, watch: watch, notifier: notifier,
-            nodes: nodes, venue: .hackathonHalf, defaults: defaults, idGenerator: { CoordinatorFixture.sosID }, clock: { clock.now },
-            isAppActive: { appState.isActive }
+            anchorScanner: anchors, defaults: defaults, idGenerator: { CoordinatorFixture.sosID }, clock: { clock.now },
+            isAppActive: { appState.isActive },
+            scheduleRepeating: { scheduler.schedule($0, $1) }
         )
     }
 
@@ -53,7 +75,7 @@ struct CoordinatorFixture {
 
     var expectedActivePacket: SOSPacket {
         SOSPacket(sosID: Self.sosID, status: .active, timestamp: SOSPacket.timestamp(for: clock.now),
-                  originZone: coordinator.zoneID)
+                  originZone: coordinator.ownCheckIn?.zoneID ?? ZoneCatalog.unknownZoneID)
     }
 
     func report(_ packet: SOSPacket, via: ReportPath = .direct, rssi: Int8 = -70) -> PacketReport {
@@ -174,7 +196,8 @@ struct AppCoordinatorTests {
     @Test("the countdown trigger starts the beacon with the right packet")
     func phoneTriggerStartsBeacon() {
         let f = CoordinatorFixture()
-        f.coordinator.select(zone: 3)
+        f.coordinator.set(userName: UserName("ANAA")!)
+        f.coordinator.roam(to: 3)
 
         f.triggerSOSFromPhone()
 
@@ -250,10 +273,11 @@ struct AppCoordinatorTests {
 
     // MARK: watch messages
 
-    @Test("watch sosTriggered activates and starts the beacon without echoing to the watch")
+    @Test("watch sosTriggered starts the beacon and only sends the watch its zone line, no echo")
     func watchTriggered() {
         let f = CoordinatorFixture()
-        f.coordinator.select(zone: 3)
+        f.coordinator.set(userName: UserName("ANAA")!)
+        f.coordinator.roam(to: 3)
 
         f.coordinator.receive(.sosTriggered(sosID: 0x1234))
 
@@ -261,7 +285,9 @@ struct AppCoordinatorTests {
         #expect(f.beacon.startedPackets == [
             SOSPacket(sosID: 0x1234, status: .active, timestamp: 3_600, originZone: 3),
         ])
-        #expect(f.watch.sent.isEmpty)
+        // No echo of the trigger: the watch only gets the zone line for its own SOS.
+        let zoneName = ZoneCatalog.standard.zone(id: 3)?.name
+        #expect(f.watch.sent == [.sosStateSync(activeID: 0x1234, zoneName: zoneName)])
     }
 
     @Test("watch sosCancelled cancels the beacon, shows the banner and does not echo")
@@ -483,31 +509,6 @@ struct AppCoordinatorTests {
         #expect(f.scanner.medicTokens == [CoordinatorFixture.attendeeToken])
     }
 
-    @Test("scanner RSSI updates proximity through the EMA filter")
-    func rssiUpdatesProximity() {
-        let f = CoordinatorFixture()
-        f.coordinator.select(role: .medic)
-        f.coordinator.startFind()
-
-        f.scanner.onRSSI?(-60)
-        #expect(f.coordinator.proximity == .hot)
-
-        f.scanner.onRSSI?(-40)   // 0.3 * -40 + 0.7 * -60 = -54: just past -55, inside the 4 dB margin
-        #expect(f.coordinator.proximity == .hot)
-
-        f.scanner.onRSSI?(-30)   // 0.3 * -30 + 0.7 * -54 = -46.8: clearly past it
-        #expect(f.coordinator.proximity == .onTop)
-    }
-
-    @Test("a weak first RSSI sample is cold")
-    func weakRSSIIsCold() {
-        let f = CoordinatorFixture()
-        f.coordinator.select(role: .medic)
-        f.coordinator.startFind()
-        f.scanner.onRSSI?(-92)
-        #expect(f.coordinator.proximity == .cold)
-    }
-
     @Test("an attendee token from the scanner starts UWB ranging")
     func attendeeTokenRunsUWB() {
         let f = CoordinatorFixture()
@@ -566,21 +567,6 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.uwbCoaching == nil)
     }
 
-    @Test("a silent beacon resets the radar to searching, and the next sample starts fresh")
-    func signalLostResetsProximity() {
-        let f = CoordinatorFixture()
-        f.coordinator.select(role: .medic)
-        f.coordinator.startFind()
-        f.scanner.onRSSI?(-60)
-        #expect(f.coordinator.proximity == .hot)
-
-        f.scanner.onSignalLost?()
-        #expect(f.coordinator.proximity == .lost)
-
-        f.scanner.onRSSI?(-92)   // not averaged with the old -60
-        #expect(f.coordinator.proximity == .cold)
-    }
-
     @Test("UWB coaching is published, then cleared when Camera Assistance converges")
     func uwbCoaching() {
         let f = CoordinatorFixture()
@@ -611,7 +597,6 @@ struct AppCoordinatorTests {
         let f = CoordinatorFixture()
         f.coordinator.select(role: .medic)
         f.coordinator.startFind()
-        f.scanner.onRSSI?(-50)
         f.uwb.onUpdate?(MockRadioData.sampleReading)
         let uwbStops = f.uwb.stopCount
 
@@ -619,7 +604,6 @@ struct AppCoordinatorTests {
 
         #expect(f.coordinator.isFinding == false)
         #expect(f.coordinator.uwbReading == nil)
-        #expect(f.coordinator.proximity == .lost)
         #expect(f.uwb.stopCount > uwbStops)
         #expect(f.scanner.starts.last == false)
         #expect(f.scanner.starts.count == 2)
@@ -648,12 +632,11 @@ struct AppCoordinatorTests {
         #expect(f.scanner.findTargets == [nil])
     }
 
-    @Test("switching to another SOS stops UWB and clears the old reading and heat")
+    @Test("switching to another SOS stops UWB and clears the old reading")
     func switchFindTarget() {
         let f = CoordinatorFixture()
         f.coordinator.select(role: .medic)
         f.coordinator.startFind(sosID: 1)
-        f.scanner.onRSSI?(-50)
         f.uwb.onUpdate?(MockRadioData.sampleReading)
         let uwbStops = f.uwb.stopCount
 
@@ -663,7 +646,6 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.findTarget == 2)
         #expect(f.scanner.findTargets == [1, 2])
         #expect(f.coordinator.uwbReading == nil)
-        #expect(f.coordinator.proximity == .lost)
         #expect(f.uwb.stopCount > uwbStops)
     }
 
@@ -730,7 +712,6 @@ struct AppCoordinatorTests {
         f.relay.onRelay?(MockRadioData.activePacket)
         f.scanner.onReport?(f.report(MockRadioData.activePacket))
         f.coordinator.startFind()
-        f.scanner.onRSSI?(-50)
         f.uwb.onUpdate?(MockRadioData.sampleReading)
         let beaconStops = f.beacon.stopCount, uwbStops = f.uwb.stopCount
 
@@ -742,7 +723,6 @@ struct AppCoordinatorTests {
         #expect(f.coordinator.uwbReading == nil)
         #expect(f.coordinator.isFinding == false)
         #expect(f.coordinator.findTarget == nil)
-        #expect(f.coordinator.proximity == .lost)
         #expect(f.coordinator.medicIsNearby == false)
         #expect(f.coordinator.showCancelledBanner == false)
         #expect(f.beacon.stopCount > beaconStops)

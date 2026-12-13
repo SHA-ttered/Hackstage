@@ -50,7 +50,7 @@ struct IOSViewTests {
     func rootViewPills() {
         let pills = StatusPill.pills(bluetoothOn: true, watchReachable: true, uwbSupported: true)
         #expect(pills.map(\.label) == ["BLE On", "Watch ✓", "UWB Ready"])
-        #expect(AppRole.allCases.map(\.title) == ["Attendee", "Steward", "Medic"])
+        #expect(AppRole.allCases.map(\.title) == ["Attendee", "Station", "Medic"])
     }
 
     // MARK: AttendeeView
@@ -80,20 +80,39 @@ struct IOSViewTests {
         #expect(!presentation.subtitle.isEmpty)
     }
 
-    // MARK: StewardView
+    // MARK: StationView
 
-    @Test("StewardView renders with no packets")
-    func stewardEmpty() {
-        expectRenders(StewardView(packets: [], zoneName: "Pit B"))
+    @Test("StationView renders without an area, and with one and a relayed SOS")
+    func stationView() {
+        let coordinator = makeCoordinator()
+        expectRenders(StationView().environmentObject(coordinator))
+        coordinator.setStationZone(4)
+        coordinator.relay.onRelay?(MockRadioData.activePacket)
+        expectRenders(StationView().environmentObject(coordinator))
     }
 
-    @Test("StewardView renders relayed packet cards")
-    func stewardWithPackets() {
-        let packets = [MockRadioData.activePacket, MockRadioData.activePacket.cancelled(at: 4_000)]
-        expectRenders(StewardView(packets: packets, zoneName: "Pit B"))
-        let cards = packets.map(StewardCardPresentation.init(packet:))
-        #expect(cards.map(\.statusText) == ["Active", "Cancelled"])
-        #expect(cards.first?.title == "Relayed SOS · hop 1")
+    @Test("Attendee screens render: name entry, SOS screen with a zone line, Friends, area picker")
+    func attendeeZoneScreens() {
+        let coordinator = makeCoordinator()
+        let engine = ShowTimelineEngine(autoTick: false)
+        let bridge = PresentationBridgeService()
+        expectRenders(AttendeeView(engine: engine, bridge: bridge).environmentObject(coordinator))
+        expectRenders(NameEntryView(initial: "ana") { _ in })
+        coordinator.set(userName: UserName("ANAA")!)
+        coordinator.roam(to: 4)
+        expectRenders(AttendeeView(engine: engine, bridge: bridge).environmentObject(coordinator))
+        expectRenders(NavigationStack { FriendsView() }.environmentObject(coordinator))
+        expectRenders(StationAreaPicker { _ in })
+    }
+
+    @Test("the attendee's zone lines follow the own check-in")
+    func ownLocationLines() {
+        let coordinator = makeCoordinator()
+        #expect(coordinator.ownLocation.attendeeLine == "Finding your area…")
+        coordinator.set(userName: UserName("ANAA")!)
+        coordinator.roam(to: 4)
+        #expect(coordinator.ownLocation.attendeeLine == "You're at the Bar")
+        #expect(coordinator.ownLocation.sosLine == "SOS sent · Bar")
     }
 
     // MARK: Medic
@@ -113,22 +132,7 @@ struct IOSViewTests {
         #expect(p.isAlerting)
     }
 
-    @Test("FloorplanView renders without and with incidents")
-    func floorplan() {
-        expectRenders(FloorplanView(incidents: []))
-        expectRenders(FloorplanView(incidents: [MockRadioData.sampleIncident]))
-        let p = IncidentPresentation(incident: MockRadioData.sampleIncident)
-        #expect(p.pinX == 0.70)
-        #expect(p.pinY == 0.25)
-    }
-
-    // MARK: Radar and compass
-
-    @Test("RadarView renders for each proximity level", arguments: ProximityLevel.allCases)
-    func radar(level: ProximityLevel) {
-        expectRenders(RadarView(level: level))
-        #expect(!level.label.isEmpty)
-    }
+    // MARK: Compass
 
     @Test("UWBCompassView renders with no reading")
     func compassNil() {
@@ -160,9 +164,80 @@ struct IOSViewTests {
     func compassCoaching() {
         let noHeading = UWBReading(distance: 4.2, direction: nil)
         expectRenders(UWBCompassView(reading: noHeading, coaching: .upAndDown))
-        expectRenders(FinderReadout(proximity: .warm, reading: noHeading, coaching: .sideToSide, compact: true))
+        expectRenders(UWBCompassView(reading: noHeading, compact: true, coaching: .sideToSide, showsFootnote: false))
         let p = CompassPresentation(reading: noHeading)
         #expect(UWBCompassView.directionText(p, arrived: false, coaching: .upAndDown) == "Move your phone up and down")
         #expect(UWBCompassView.directionText(p, arrived: false) == "Sweep phone slowly")
+    }
+
+    // MARK: Medic zone check-ins
+
+    private func medicCoordinatorWithNamedSOS() -> AppCoordinator {
+        let coordinator = makeCoordinator()
+        coordinator.select(role: .medic)
+        coordinator.scanner.onReport?(PacketReport(
+            packet: MockRadioData.activePacket, via: .direct, rssi: -70, receivedAt: Date()
+        ))
+        let name = UserName("ANAA")!
+        coordinator.link(sos: MockRadioData.activePacket.sosID, to: name)
+        coordinator.ingest(checkIn: CheckIn(name: name, zoneID: 4, time: Date()))
+        coordinator.stationHeard(zoneID: 4)
+        return coordinator
+    }
+
+    @Test("Medic list and SOS page render with a named person, before and with UWB", arguments: [false, true])
+    func medicNamed(withUWB: Bool) {
+        let coordinator = medicCoordinatorWithNamedSOS()
+        let sosID = MockRadioData.activePacket.sosID
+        coordinator.startFind(sosID: sosID)
+        expectRenders(NavigationStack { MedicView() }.environmentObject(coordinator))
+        expectRenders(MedicSOSView(sosID: sosID).environmentObject(coordinator))
+        if withUWB { coordinator.uwb.onUpdate?(MockRadioData.sampleReading) }
+        expectRenders(MedicSOSView(sosID: sosID).environmentObject(coordinator))
+    }
+
+    @Test("ZoneCard renders full and compact, known and unknown zone, with and without a layout")
+    func zoneCard() {
+        let sos = MockRadioData.sampleIncident
+        let checkIn = CheckIn(name: UserName("ANAA")!, zoneID: 4, time: Date())
+        for compact in [false, true] {
+            expectRenders(ZoneCard(incident: sos, checkIn: checkIn, layout: .standard(), compact: compact))
+            expectRenders(ZoneCard(incident: sos, checkIn: nil, layout: VenueLayout(widthMetres: 0, lengthMetres: 0), compact: compact))
+            expectRenders(ZoneCard(incident: sos, checkIn: CheckIn(name: UserName("ANAA")!, zoneID: 99, time: Date()), layout: .standard(), compact: compact))
+        }
+    }
+
+    @Test("ZoneMapView renders and describes the map without colour alone")
+    func zoneMap() {
+        let layout = VenueLayout.standard()
+        expectRenders(ZoneMapView(layout: layout, highlightedZoneID: 4, counts: [4: 2]))
+        expectRenders(ZoneMapView(layout: VenueLayout(widthMetres: 0, lengthMetres: 0)))
+        let label = ZoneMapView.accessibilityLabel(layout: layout, catalog: .standard, highlightedZoneID: 4, counts: [4: 2, 5: 1])
+        #expect(label.contains("Bar, 2 people"))
+        #expect(label.contains("Exit, 1 person"))
+        #expect(label.hasSuffix("Selected: Bar"))
+        #expect(ZoneMapView.aspectRatio(VenueLayout(widthMetres: 0, lengthMetres: 0)) == 1.4)
+    }
+
+    @Test("Venue overview and Stations render empty and filled")
+    func venueOverviewAndStations() {
+        let empty = makeCoordinator()
+        expectRenders(MedicVenueOverview(layout: empty.displayLayout, store: empty.checkIns, heartbeats: [:]))
+        expectRenders(StationsPanel(heartbeats: [:], expectedZoneIDs: [], store: empty.checkIns))
+        let coordinator = medicCoordinatorWithNamedSOS()
+        let anchored = VenueLayout.standard()
+            .adding(VenueAnchor(kind: .esp32(id: 1), zoneID: 4, square: GridSquare(column: 1, row: 1)))
+            .adding(VenueAnchor(kind: .stationPhone, zoneID: 3, square: GridSquare(column: 5, row: 5)))
+        expectRenders(MedicVenueOverview(
+            layout: anchored, store: coordinator.checkIns, heartbeats: [4: Date()], sosZoneIDs: [4]
+        ))
+        expectRenders(StationsPanel(heartbeats: coordinator.stationHeartbeats, expectedZoneIDs: [3], store: coordinator.checkIns))
+    }
+
+    @Test("Medic menu sheets render in the MEDIC edition shell")
+    func medicEdition() {
+        let coordinator = medicCoordinatorWithNamedSOS()
+        expectRenders(RootView(engine: ShowTimelineEngine(autoTick: false), bridge: PresentationBridgeService(), edition: .medic)
+            .environmentObject(coordinator))
     }
 }

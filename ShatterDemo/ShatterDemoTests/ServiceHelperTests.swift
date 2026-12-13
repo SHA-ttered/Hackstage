@@ -202,7 +202,14 @@ struct MedicScannerHelperTests {
         #expect(MedicScannerService.readCharacteristics(for: origin) == [packet])
         #expect(MedicScannerService.readCharacteristics(for: origin, refreshingToken: true) == [packet, token])
         #expect(MedicScannerService.readCharacteristics(for: CBUUID(string: GATTProfile.sosRelayService), refreshingToken: true)
-                == [packet, CBUUID(string: GATTProfile.observationsCharacteristic)])
+                == [packet])
+    }
+
+    @Test("a planned read the peripheral does not have is dropped, so the connection does not wait for it")
+    func missingCharacteristic() {
+        let packet = CBUUID(string: GATTProfile.packetCharacteristic)
+        let token = CBUUID(string: GATTProfile.niTokenCharacteristic)
+        #expect(BLEPacketReader.remainingReads(wanted: [packet, token], discovered: [packet]) == [packet])
     }
 
     @Test("only a new, non-empty attendee token restarts UWB", arguments: [

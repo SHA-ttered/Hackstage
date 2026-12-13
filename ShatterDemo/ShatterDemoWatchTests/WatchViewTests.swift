@@ -110,6 +110,20 @@ struct WatchViewTests {
         expectRenders(SOSHoldView(state: .idle, medicIsNearby: false, showCancelledBanner: true, onEvent: { _ in }))
     }
 
+    @Test("the zone caption reads \"At the <zone>\" and is hidden when the zone is unknown")
+    func zoneCaption() {
+        #expect(SOSPresentation.zoneCaption(zoneName: "Bar") == "At the Bar")
+        #expect(SOSPresentation.zoneCaption(zoneName: nil) == nil)
+        #expect(SOSPresentation.zoneCaption(zoneName: "") == nil)
+        #expect(SOSPresentation.zoneCaption(zoneName: "  ") == nil)
+    }
+
+    @Test("SOSHoldView renders the zone caption in the active state")
+    func sosHoldZone() {
+        expectRenders(SOSHoldView(state: .active(sosID: 9), zoneName: "Bar", medicIsNearby: false, showCancelledBanner: false, onEvent: { _ in }))
+        expectRenders(SOSHoldView(state: .active(sosID: 9), zoneName: nil, medicIsNearby: false, showCancelledBanner: false, onEvent: { _ in }))
+    }
+
     @Test("SOSHoldView circle targets cover from the press on (one animated growth), and resets when active")
     func sosCircleExpansion() {
         let watchSize = CGSize(width: 198, height: 242)

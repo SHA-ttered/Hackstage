@@ -5,6 +5,7 @@ struct ShatterDemoApp: App {
     @StateObject private var coordinator: AppCoordinator
     @StateObject private var engine = ShowTimelineEngine()
     @StateObject private var bridge = PresentationBridgeService()
+    @Environment(\.scenePhase) private var scenePhase
     private let services: AppServices
 
     init() {
@@ -31,8 +32,12 @@ struct ShatterDemoApp: App {
                     bridge.onCue = { [weak coordinator] in coordinator?.apply(cue: $0) }
                     services.requestPermissions()
                 }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    // Anchor Beacons give the zone; a locked or backgrounded phone can't measure them.
+                    coordinator.setForeground(phase == .active)
+                }
                 .onChange(of: coordinator.role, initial: true) { _, role in
-                    // Stewards and Medics scan: a locked scanner can't see a locked Attendee's
+                    // Stations and Medics scan: a locked scanner can't see a locked Attendee's
                     // (overflow-area) advertisement and gets no repeat discoveries, so keep the screen on.
                     UIApplication.shared.isIdleTimerDisabled = role != .attendee
                 }

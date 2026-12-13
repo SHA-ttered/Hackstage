@@ -136,26 +136,6 @@ struct IncidentPresentationTests {
         #expect(IncidentPresentation(incident: incident(sosID: sosID)).title == expected)
     }
 
-    @Test("relayed incidents name the first finder")
-    func relayLocation() {
-        let p = IncidentPresentation(incident: incident(zone: 2, hop: 1))
-        #expect(p.locationText == "near Steward 3 · Zone Pit B · hop 1")
-    }
-
-    @Test("only the first finder is named")
-    func firstFinderOnly() {
-        let finders = [Finder(name: "Steward 3", zone: 2, rssi: -62), Finder(name: "Steward 4", zone: 4, rssi: -70)]
-        let p = IncidentPresentation(incident: incident(finders: finders))
-        #expect(p.locationText.hasPrefix("near Steward 3"))
-        #expect(!p.locationText.contains("Steward 4"))
-    }
-
-    @Test("direct incidents have no finder")
-    func directLocation() {
-        let p = IncidentPresentation(incident: incident(zone: 2, hop: 0, finders: []))
-        #expect(p.locationText == "direct · Zone Pit B · hop 0")
-    }
-
     @Test("active incident status and alerting")
     func activeStatus() {
         let p = IncidentPresentation(incident: incident(cancelled: false))
@@ -168,54 +148,6 @@ struct IncidentPresentationTests {
         let p = IncidentPresentation(incident: incident(cancelled: true))
         #expect(p.statusText == "Cancelled by attendee")
         #expect(p.isAlerting == false)
-    }
-
-    @Test("pin follows the origin zone coordinates", arguments: VenueMap.zones)
-    func pinCoordinates(zone: Zone) {
-        let p = IncidentPresentation(incident: incident(zone: zone.id))
-        #expect(p.pinX == zone.x)
-        #expect(p.pinY == zone.y)
-    }
-
-    @Test("an unknown zone pins to the centre", arguments: [UInt8(0), 9, 255])
-    func unknownZone(zone: UInt8) {
-        let p = IncidentPresentation(incident: incident(zone: zone))
-        #expect(p.pinX == 0.5)
-        #expect(p.pinY == 0.5)
-    }
-}
-
-@Suite("StewardCardPresentation")
-struct StewardCardPresentationTests {
-    @Test("active packet card")
-    func activeCard() {
-        let packet = SOSPacket(sosID: 1, status: .active, timestamp: 0, originZone: 2,
-                               hopCount: 1, finderZone: 2, finderRSSI: -62)
-        let p = StewardCardPresentation(packet: packet)
-        #expect(p.title == "Relayed SOS · hop 1")
-        #expect(p.zoneText == "Zone Pit B")
-        #expect(p.rssiText == "-62 dBm")
-        #expect(p.isCancelled == false)
-        #expect(p.statusText == "Active")
-    }
-
-    @Test("cancelled packet card")
-    func cancelledCard() {
-        let packet = SOSPacket(sosID: 1, status: .cancelled, timestamp: 0, originZone: 2,
-                               hopCount: 3, finderZone: 4, finderRSSI: -90)
-        let p = StewardCardPresentation(packet: packet)
-        #expect(p.title == "Relayed SOS · hop 3")
-        #expect(p.zoneText == "Zone Bar")
-        #expect(p.rssiText == "-90 dBm")
-        #expect(p.isCancelled)
-        #expect(p.statusText == "Cancelled")
-    }
-
-    @Test("an unknown finder zone shows a question mark", arguments: [UInt8(0), 99])
-    func unknownZone(zone: UInt8) {
-        let packet = SOSPacket(sosID: 1, status: .active, timestamp: 0, originZone: 2,
-                               hopCount: 2, finderZone: zone, finderRSSI: -70)
-        #expect(StewardCardPresentation(packet: packet).zoneText == "Zone ?")
     }
 }
 

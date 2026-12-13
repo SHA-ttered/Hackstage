@@ -9,21 +9,34 @@ static char bottom[SHATTER_LCD_COLS + 1];
 void setUp(void) { memset(top, 'x', sizeof top); memset(bottom, 'x', sizeof bottom); }
 void tearDown(void) {}
 
-void test_no_sos_says_listening(void) {
-    shatter_lcd_text(2, false, 0, 0, top, bottom);
-    TEST_ASSERT_EQUAL_STRING("A2  no SOS      ", top);
-    TEST_ASSERT_EQUAL_STRING("listening...    ", bottom);
+void test_top_line_is_the_zone_name(void) {
+    shatter_lcd_text(1, "Bar", false, 0, 0, top, bottom);
+    TEST_ASSERT_EQUAL_STRING("Bar             ", top);
+    TEST_ASSERT_EQUAL_STRING("A1  listening...", bottom);
 }
 
-void test_sos_shows_dbm_on_top(void) {
-    shatter_lcd_text(2, true, -63, 12, top, bottom);
-    TEST_ASSERT_EQUAL_STRING("A2 SOS  -63 dBm ", top);
+void test_zone_name_stays_on_top_during_an_sos(void) {
+    shatter_lcd_text(2, "Floor", true, -63, 12, top, bottom);
+    TEST_ASSERT_EQUAL_STRING("Floor           ", top);
+    TEST_ASSERT_EQUAL_STRING("SOS  -63dBm 12/s", bottom);
+}
+
+void test_without_a_zone_the_top_line_is_the_board_id(void) {
+    shatter_lcd_text(3, NULL, false, 0, 0, top, bottom);
+    TEST_ASSERT_EQUAL_STRING("A3  no zone     ", top);
+    TEST_ASSERT_EQUAL_STRING("A3  listening...", bottom);
 }
 
 void test_lines_are_always_16_chars(void) {
-    shatter_lcd_text(2, true, -100, 999, top, bottom);
+    shatter_lcd_text(1, "Bar", true, -128, 999, top, bottom);
     TEST_ASSERT_EQUAL_UINT(SHATTER_LCD_COLS, strlen(top));
     TEST_ASSERT_EQUAL_UINT(SHATTER_LCD_COLS, strlen(bottom));
+    TEST_ASSERT_EQUAL_STRING("SOS -128dBm 99/s", bottom);
+}
+
+void test_long_zone_names_are_cut_to_16(void) {
+    shatter_lcd_text(1, "A very long zone name", false, 0, 0, top, bottom);
+    TEST_ASSERT_EQUAL_STRING("A very long zone", top);
 }
 
 void test_bar_is_empty_at_minus_100_and_full_at_minus_40(void) {
@@ -34,23 +47,13 @@ void test_bar_is_empty_at_minus_100_and_full_at_minus_40(void) {
     TEST_ASSERT_EQUAL_UINT(SHATTER_LCD_BAR_CELLS / 2, shatter_lcd_bar_cells(-70));
 }
 
-void test_bottom_line_is_bar_then_rate(void) {
-    shatter_lcd_text(2, true, -70, 12, top, bottom);
-    TEST_ASSERT_EQUAL_STRING("\xff\xff\xff\xff\xff" "       12/s", bottom);
-}
-
-void test_rate_over_99_is_capped(void) {
-    shatter_lcd_text(2, true, -40, 250, top, bottom);
-    TEST_ASSERT_EQUAL_STRING("\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" "  99/s", bottom);
-}
-
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_no_sos_says_listening);
-    RUN_TEST(test_sos_shows_dbm_on_top);
+    RUN_TEST(test_top_line_is_the_zone_name);
+    RUN_TEST(test_zone_name_stays_on_top_during_an_sos);
+    RUN_TEST(test_without_a_zone_the_top_line_is_the_board_id);
     RUN_TEST(test_lines_are_always_16_chars);
+    RUN_TEST(test_long_zone_names_are_cut_to_16);
     RUN_TEST(test_bar_is_empty_at_minus_100_and_full_at_minus_40);
-    RUN_TEST(test_bottom_line_is_bar_then_rate);
-    RUN_TEST(test_rate_over_99_is_capped);
     return UNITY_END();
 }

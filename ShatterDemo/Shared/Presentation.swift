@@ -7,6 +7,12 @@ enum SOSTone: Equatable, Sendable { case neutral, arming, countdown, alert }
 
 /// Shared by the watch `SOSHoldView` and the phone `PhoneSOSButton`.
 struct SOSPresentation: Equatable, Sendable {
+    /// Watch caption under "Help is on the way": "At the Bar". Nil when the zone is unknown.
+    static func zoneCaption(zoneName: String?) -> String? {
+        guard let name = zoneName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return "At the \(name)"
+    }
+
     let title: String
     let subtitle: String
     let ringProgress: Double
@@ -63,42 +69,16 @@ struct CompassPresentation: Equatable, Sendable {
     }
 }
 
-/// Medic `MedicView` pin + row.
+/// Medic `MedicView` row.
 struct IncidentPresentation: Equatable, Sendable {
     let title: String            // "SOS #<sosID in 4-digit uppercase hex, last 4 digits>", e.g. "SOS #00FF"
-    let locationText: String     // "near Steward 3 · Zone Pit B · hop 1" (first finder), or "direct · Zone Pit B · hop 0"
     let statusText: String       // "Red · Respond now" or "Cancelled by attendee"
     let isAlerting: Bool         // !isCancelled
-    let pinX: Double             // origin zone's normalized x (0.5 if unknown)
-    let pinY: Double             // origin zone's normalized y (0.5 if unknown)
 
     init(incident: Incident) {
-        let zone = VenueMap.zone(incident.originZone)
-        let zoneName = zone?.name ?? "?"
-        let source = incident.finders.first.map { "near \($0.name)" } ?? "direct"
         title = "SOS #" + String(format: "%04X", incident.sosID & 0xFFFF)
-        locationText = "\(source) · Zone \(zoneName) · hop \(incident.lowestHop)"
         statusText = incident.isCancelled ? "Cancelled by attendee" : "Red · Respond now"
         isAlerting = !incident.isCancelled
-        pinX = zone?.x ?? 0.5
-        pinY = zone?.y ?? 0.5
-    }
-}
-
-/// Steward `StewardView` card.
-struct StewardCardPresentation: Equatable, Sendable {
-    let title: String            // "Relayed SOS · hop <hopCount>"
-    let zoneText: String         // "Zone <finder zone name>" ("Zone ?" if unknown)
-    let rssiText: String         // "<finderRSSI> dBm"
-    let isCancelled: Bool
-    let statusText: String       // "Active" or "Cancelled"
-
-    init(packet: SOSPacket) {
-        title = "Relayed SOS · hop \(packet.hopCount)"
-        zoneText = "Zone " + (VenueMap.zone(packet.finderZone)?.name ?? "?")
-        rssiText = "\(packet.finderRSSI) dBm"
-        isCancelled = packet.status == .cancelled
-        statusText = isCancelled ? "Cancelled" : "Active"
     }
 }
 

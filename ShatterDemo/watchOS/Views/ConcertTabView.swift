@@ -51,6 +51,7 @@ struct ConcertTabView: View {
             TabView(selection: $page) {
                 SOSHoldView(
                     state: manager.sosState,
+                    zoneName: manager.sosZoneName,
                     medicIsNearby: manager.medicIsNearby,
                     showCancelledBanner: manager.showCancelledBanner,
                     onEvent: manager.handle

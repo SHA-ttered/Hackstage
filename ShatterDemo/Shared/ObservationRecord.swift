@@ -1,5 +1,12 @@
 import Foundation
 
+/// A point in metres, as carried by the 16-byte record's x/y fields. Wire format only: the app no longer
+/// computes or shows a position.
+struct Point2D: Equatable, Hashable, Sendable {
+    let x: Double
+    let y: Double
+}
+
 /// Who heard the SOS beacon.
 enum ListenerKind: UInt8, CaseIterable, Hashable, Sendable {
     case steward = 1
@@ -26,7 +33,7 @@ enum ObservationRecordError: Error, Equatable {
 ///
 /// Layout: [0-3] sosID (0 = unbound) · [4] listenerKind · [5] listenerID · [6] rssi (Int8) ·
 /// [7] rssiSpread · [8] sampleCount · [9] ageDeciseconds · [10-11] xDecimetres ·
-/// [12-13] yDecimetres (0xFFFF = look up in `VenueConfig`) · [14] waypoint
+/// [12-13] yDecimetres (0xFFFF = unknown) · [14] waypoint
 /// (0xFE in transit, 0xFF not applicable) · [15] flags.
 struct ObservationRecord: Equatable, Sendable {
     static let byteCount = 16

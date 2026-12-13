@@ -3,7 +3,7 @@ import Foundation
 /// Which iPhone app this build is, set by the `SHATTER_APP` build setting (Signing.xcconfig /
 /// LocalSigning.xcconfig) and read at launch from the Info.plist key `ShatterApp`.
 enum AppEdition: String, CaseIterable, Sendable {
-    /// All three roles in tabs, with the zone and demo menus (the hackathon demo build).
+    /// All three roles in tabs (Attendee, Station, Medic), with the demo menus (the hackathon demo build).
     case demo
     /// The Medic app only: SOS list, then one page per SOS.
     case medic

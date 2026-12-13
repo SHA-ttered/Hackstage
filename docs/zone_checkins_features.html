@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shatter zone features</title>
+<meta name="claude:search" content="Feature overview of a concert safety app that places people in venue zones using ESP32 Bluetooth anchors and station phones. Shows a venue map with zones, anchors and people, mock phone screens for attendee, station and medic, how a check-in travels through the mesh, the SOS flow from zone to UWB arrow, key numbers and a demo script. A product explainer for building presentation slides.">
+<style>
+:root{color-scheme:dark;--bg:#000;--card:#1C1C1E;--card2:#2C2C2E;--ink:#fff;--mute:rgba(235,235,245,.6);--red:#FF453A;--red2:#D9301F;--blue:#0A84FF;--green:#30D158;--line:rgba(235,235,245,.14)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter",system-ui,sans-serif;margin:0;line-height:1.05}
+h1{font-size:clamp(36px,5.4vw,56px);font-weight:800;letter-spacing:-.02em}
+h2{font-size:clamp(28px,3.6vw,40px);font-weight:750;letter-spacing:-.01em;margin-bottom:12px}
+h3{font-size:20px;font-weight:700;margin-bottom:8px}
+p{margin:0 0 12px;max-width:68ch}
+.band{padding-block:clamp(32px,5vw,72px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{color:var(--mute);font-size:19px}
+.mute{color:var(--mute)}
+nav{position:sticky;top:0;z-index:5;background:rgba(0,0,0,.86);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:6px;max-width:1240px;margin:0 auto;padding:10px max(5vw,16px);white-space:nowrap}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+nav a{color:var(--ink);text-decoration:none;font-size:15px;padding:10px 14px;border-radius:999px;background:var(--card)}
+nav a:hover,nav a:focus-visible{background:var(--card2);outline:2px solid var(--blue);outline-offset:1px}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(24px,4vw,56px);align-items:center}
+.hero .kick{color:var(--green);font-weight:600;margin-bottom:14px}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.pill{background:var(--card);border-radius:999px;padding:8px 14px;font-size:15px}
+.pill b{color:var(--green)}
+svg{display:block;width:100%;height:auto}
+.map text{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+.card{background:var(--card);border-radius:20px;padding:22px}
+.card ul{margin:0;padding-left:20px}
+.card li{margin-bottom:6px}
+.card li::marker{color:var(--mute)}
+.tag{display:inline-block;font-size:14px;font-weight:600;border-radius:8px;padding:3px 10px;margin-bottom:12px}
+.t-blue{background:rgba(10,132,255,.18);color:#64B0FF}
+.t-green{background:rgba(48,209,88,.16);color:var(--green)}
+.t-red{background:rgba(255,69,58,.16);color:#FF7A72}
+.t-grey{background:var(--card2);color:var(--mute)}
+/* phones */
+.phones{display:grid;gap:22px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));margin-top:28px}
+.phone{background:#0b0b0c;border:10px solid #2a2a2d;border-radius:44px;padding:20px 16px 22px;min-height:500px;display:flex;flex-direction:column;gap:12px;position:relative}
+.phone::before{content:"";position:absolute;top:10px;left:50%;transform:translateX(-50%);width:84px;height:24px;background:#000;border-radius:20px}
+.phone .role{margin-top:26px;font-weight:700;font-size:15px;color:var(--mute)}
+.screen-title{font-size:24px;font-weight:800}
+.sos{margin:10px auto 4px;width:150px;height:150px;border-radius:50%;background:var(--red2);display:grid;place-items:center;font-weight:800;font-size:30px;box-shadow:inset 0 -8px 0 rgba(0,0,0,.18)}
+.zone-line{text-align:center;font-size:17px}
+.score{display:flex;gap:8px;align-items:center;justify-content:center;color:var(--green);font-weight:600;font-size:15px}
+.cap{font-size:13px;color:var(--mute);text-align:center}
+.row{background:var(--card);border-radius:14px;padding:12px 14px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.row .mute{font-size:13px}
+.alert{background:rgba(255,69,58,.14);border:1px solid rgba(255,69,58,.5);border-radius:14px;padding:12px 14px;font-weight:600;font-size:15px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--green);margin-right:6px;vertical-align:1px}
+.ring{display:inline-block;width:9px;height:9px;border-radius:50%;border:2px solid #8e8e93;margin-right:6px;vertical-align:1px}
+.tab{margin-top:auto;display:flex;justify-content:space-around;font-size:12px;color:var(--mute);border-top:1px solid var(--line);padding-top:10px}
+.tab b{color:var(--blue);font-weight:600}
+/* flow */
+.flow{display:grid;gap:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));margin-top:24px}
+.step{position:relative;padding:20px 22px 20px 0}
+.step::before{content:"";display:block;height:6px;border-radius:3px;background:var(--blue);margin-bottom:16px}
+.step:nth-child(2)::before{background:#5AC8FA}
+.step:nth-child(3)::before{background:var(--green)}
+.step:nth-child(4)::before{background:#FFD60A}
+.step p{font-size:16px;color:var(--mute)}
+.sosflow .step::before{background:var(--red)}
+.sosflow .step:nth-child(2)::before{background:#FF9F0A}
+.sosflow .step:nth-child(3)::before{background:var(--blue)}
+.sosflow .step:nth-child(4)::before{background:var(--green)}
+/* numbers */
+.nums{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));margin-top:20px}
+.num{background:var(--card);border-radius:18px;padding:18px}
+.num b{display:block;font-size:clamp(30px,3.6vw,42px);font-weight:800;line-height:1.05;color:var(--green)}
+.num span{font-size:15px;color:var(--mute)}
+/* bars */
+.bars{margin-top:18px;display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 5.5em;gap:12px;align-items:center;font-size:15px}
+.bar i{display:block;height:18px;border-radius:6px;background:var(--card2)}
+.bar i s{display:block;height:100%;border-radius:6px;background:var(--blue)}
+.bar.del i s{background:#8e8e93}
+.split{display:grid;gap:24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))}
+code{font:14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--card2);border-radius:6px;padding:2px 6px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--card);border-radius:14px;padding:16px;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0}
+.bytes{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}
+.bytes span{background:var(--card2);border-radius:8px;padding:8px 10px;font-size:14px;text-align:center;flex:1 1 auto}
+.bytes span small{display:block;color:var(--mute);font-size:13px}
+.bytes .n{background:rgba(10,132,255,.22)}.bytes .z{background:rgba(48,209,88,.2)}.bytes .t{background:rgba(255,214,10,.18)}
+ol.script{padding-left:22px;margin:0}
+ol.script li{margin-bottom:12px;padding-left:4px}
+ol.script li::marker{color:var(--green);font-weight:700}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:15px}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,7em) minmax(0,1fr) 4.5em}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<nav aria-label="Sections"><div class="scroll">
+<a href="#how">How it works</a><a href="#screens">Screens</a><a href="#sos">SOS flow</a><a href="#boards">Boards</a><a href="#numbers">Numbers</a><a href="#why">Why zones</a><a href="#demo">Demo script</a><a href="#next">What's next</a>
+</div></nav>
+
+<header class="band">
+<div class="wrap hero">
+<div>
+<p class="kick">Shatter · Find My for people in a crowd</p>
+<h1>Everyone in the venue, placed by zone, with no internet</h1>
+<p class="lead" style="margin-top:18px">Small ESP32 boards and staff phones mark the areas of a venue. Every phone checks in to the closest one, the boards pass check-ins to each other, and the medic sees where everyone is, all the time. When someone holds SOS, the medic goes to their zone and a UWB arrow finds them in the last metres.</p>
+<div class="pills">
+<span class="pill"><b>0</b> internet or cell needed</span>
+<span class="pill"><b>5</b> zones</span>
+<span class="pill"><b>16</b>-byte check-in</span>
+<span class="pill"><b>666</b> automated tests</span>
+</div>
+</div>
+<figure style="margin:0" aria-label="Venue map: five zones, two ESP32 boards, a station phone, people as dots and an SOS in the Bar">
+<svg class="map" viewBox="0 0 640 470" role="img" aria-labelledby="mapt">
+<title id="mapt">Venue map with Pit A, Pit B, Floor, Bar and Exit; anchors A1 at the Bar, A2 on the Floor and a station phone in Pit A; an SOS in the Bar</title>
+<rect x="0" y="0" width="640" height="470" rx="24" fill="#1C1C1E"/>
+<!-- stage -->
+<rect x="40" y="26" width="560" height="44" rx="10" fill="#2C2C2E"/>
+<text x="320" y="54" fill="rgba(235,235,245,.6)" font-size="16" text-anchor="middle">Stage</text>
+<!-- zones -->
+<g font-size="17" font-weight="700" fill="#fff">
+<rect x="40" y="86" width="270" height="130" rx="14" fill="#0A84FF" fill-opacity=".16" stroke="#0A84FF" stroke-opacity=".5"/>
+<text x="58" y="114">Pit A · 3</text>
+<rect x="330" y="86" width="270" height="130" rx="14" fill="#0A84FF" fill-opacity=".16" stroke="#0A84FF" stroke-opacity=".5"/>
+<text x="348" y="114">Pit B · 2</text>
+<rect x="40" y="232" width="360" height="150" rx="14" fill="#64D2FF" fill-opacity=".12" stroke="#64D2FF" stroke-opacity=".45"/>
+<text x="58" y="260">Floor · 4</text>
+<rect x="416" y="232" width="184" height="150" rx="14" fill="#FF453A" fill-opacity=".12" stroke="#FF453A" stroke-width="3"/>
+<text x="434" y="260">Bar · 2</text>
+<text x="585" y="260" fill="#FF453A" font-size="14" text-anchor="end">SOS</text>
+<rect x="40" y="398" width="560" height="50" rx="12" fill="#30D158" fill-opacity=".12" stroke="#30D158" stroke-opacity=".45"/>
+<text x="58" y="429">Exit · 0</text>
+</g>
+<!-- range circles -->
+<circle cx="508" cy="322" r="74" fill="none" stroke="#30D158" stroke-opacity=".35" stroke-dasharray="5 6"/>
+<circle cx="220" cy="322" r="86" fill="none" stroke="#30D158" stroke-opacity=".35" stroke-dasharray="5 6"/>
+<circle cx="150" cy="170" r="66" fill="none" stroke="#30D158" stroke-opacity=".35" stroke-dasharray="5 6"/>
+<!-- anchors -->
+<g font-size="13" font-weight="700" text-anchor="middle">
+<rect x="488" y="306" width="40" height="30" rx="8" fill="#30D158"/><text x="508" y="326" fill="#000">A1</text>
+<rect x="200" y="306" width="40" height="30" rx="8" fill="#30D158"/><text x="220" y="326" fill="#000">A2</text>
+<rect x="134" y="152" width="32" height="34" rx="9" fill="#30D158"/><text x="150" y="174" fill="#000">S</text>
+</g>
+<!-- people -->
+<g fill="#fff">
+<circle cx="90" cy="150" r="7"/><circle cx="235" cy="140" r="7"/><circle cx="260" cy="185" r="7"/>
+<circle cx="400" cy="160" r="7"/><circle cx="520" cy="150" r="7"/>
+<circle cx="90" cy="300" r="7"/><circle cx="150" cy="345" r="7"/><circle cx="310" cy="290" r="7"/><circle cx="340" cy="350" r="7"/>
+<circle cx="560" cy="300" r="7"/>
+</g>
+<circle cx="455" cy="352" r="9" fill="#FF453A"/>
+<circle cx="455" cy="352" r="17" fill="none" stroke="#FF453A" stroke-opacity=".55" stroke-width="2"/>
+<text x="455" y="376" fill="#FF7A72" font-size="13" font-weight="700" text-anchor="middle">ANNA</text>
+</svg>
+<figcaption class="mute" style="font-size:14px;margin-top:8px">Example venue as the medic sees it. Green tags are anchors: A1 and A2 are ESP32 boards, S is a station phone. Dashed circles are their planned range.</figcaption>
+</figure>
+</div>
+</header>
+
+<section class="band" id="how" style="background:#0d0d0f">
+<div class="wrap">
+<h2>A check-in hops from board to board until everyone has it</h2>
+<p class="lead">No server and no Wi-Fi. Bluetooth Low Energy only, between phones and ESP32 boards.</p>
+<div class="flow">
+<div class="step"><h3>Anchors mark zones</h3><p>Each ESP32 board has its zone in flash (A1 = Bar, A2 = Floor) and broadcasts it 5 times a second. A staff phone on the Station tab does the same for the area it picks.</p></div>
+<div class="step"><h3>The phone picks the closest</h3><p>The attendee's phone listens to every anchor and takes the strongest. It only switches when another one is clearly stronger (6 dB) for 3 seconds, so it doesn't flicker at a border.</p></div>
+<div class="step"><h3>It checks in</h3><p>The phone writes "ANNA is at the Bar at 21:04" (16 bytes) to the nearest board. On open, on every zone change, every 30 s, and every 10 s during an SOS.</p></div>
+<div class="step"><h3>The mesh spreads it</h3><p>Boards keep a table of 32 people and copy newer check-ins from each other. Every phone near any board hears the whole table. Newest time always wins.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="screens">
+<div class="wrap">
+<h2>Three roles, one simple screen each</h2>
+<p class="lead">Plain words only. Nobody sees Bluetooth, signal strength or ids. Red means emergency and nothing else.</p>
+<div class="phones">
+
+<div class="phone" aria-label="Attendee screen">
+<div class="role">Attendee</div>
+<div class="screen-title">Hi, ANNA</div>
+<div class="sos" aria-hidden="true">SOS</div>
+<div class="cap">Hold for 3 seconds</div>
+<div class="zone-line">You're at the <b>Bar</b></div>
+<div class="score"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="width:18px"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="#30D158"/></svg>Safety score · 120</div>
+<div class="cap">Open the app to share where you are and earn points.</div>
+<div class="row"><span>Friends</span><span class="mute">8 people</span></div>
+<div class="tab"><b>Attendee</b><span>Station</span><span>Medic</span></div>
+</div>
+
+<div class="phone" aria-label="Station screen">
+<div class="role">Station</div>
+<div class="screen-title">Pit A</div>
+<div class="row"><span><span class="dot"></span>Station on</span><span class="mute">2 stations nearby</span></div>
+<div class="alert">SOS · ANNA · Bar</div>
+<div class="row"><span>Pit A</span><span class="mute">3 people</span></div>
+<div class="row"><span>LUCA</span><span class="mute">just now</span></div>
+<div class="row"><span>VLAD</span><span class="mute">1 min ago</span></div>
+<div class="row"><span>THEO</span><span class="mute">3 min ago</span></div>
+<div class="tab"><span>Attendee</span><b>Station</b><span>Medic</span></div>
+</div>
+
+<div class="phone" aria-label="Medic screen">
+<div class="role">Medic</div>
+<div class="screen-title">1 emergency</div>
+<div class="alert">ANNA · Bar<br><span style="font-weight:400;font-size:14px">Go to the Bar. The arrow appears when you're close.</span></div>
+<div class="row"><span>Venue</span><span class="mute">11 people in 4 areas</span></div>
+<svg viewBox="0 0 220 120" aria-hidden="true">
+<rect x="0" y="0" width="105" height="48" rx="7" fill="#0A84FF" fill-opacity=".2"/><text x="8" y="20" fill="#fff" font-size="12" font-weight="700">Pit A · 3</text>
+<rect x="115" y="0" width="105" height="48" rx="7" fill="#0A84FF" fill-opacity=".2"/><text x="123" y="20" fill="#fff" font-size="12" font-weight="700">Pit B · 2</text>
+<rect x="0" y="56" width="140" height="64" rx="7" fill="#64D2FF" fill-opacity=".15"/><text x="8" y="76" fill="#fff" font-size="12" font-weight="700">Floor · 4</text>
+<rect x="148" y="56" width="72" height="64" rx="7" fill="#FF453A" fill-opacity=".14" stroke="#FF453A" stroke-width="2"/><text x="156" y="76" fill="#fff" font-size="12" font-weight="700">Bar · 2</text>
+<circle cx="190" cy="104" r="5" fill="#30D158"/><circle cx="70" cy="104" r="5" fill="#30D158"/>
+</svg>
+<div class="row" style="font-size:13px"><span><span class="dot"></span>A1 online · <span class="ring"></span>A2 silent</span></div>
+<div class="tab"><span>Attendee</span><span>Station</span><b>Medic</b></div>
+</div>
+
+</div>
+<p class="mute" style="font-size:14px;margin-top:14px">Screens redrawn for this page with example names; the app uses native iOS components.</p>
+
+<div class="grid" style="margin-top:28px">
+<div class="card"><span class="tag t-blue">Attendee</span>
+<ul>
+<li>Types a 4-letter name on first open. That's the id.</li>
+<li>Sees "You're at the Bar", or "Finding your area…" until a board is heard.</li>
+<li>Friends: everyone grouped by zone, with "2 min ago".</li>
+<li>Safety score: +10 for sharing a fresh location, at most every 5 minutes. Hidden during an SOS.</li>
+<li>Hold SOS for 3 s on the phone or the watch.</li>
+</ul></div>
+<div class="card"><span class="tag t-green">Station (was Steward)</span>
+<ul>
+<li>A staff phone picks its area once, e.g. Pit A.</li>
+<li>Broadcasts that area, so attendees nearby are placed there, like a board.</li>
+<li>Shows SOS alerts in words: "SOS · ANNA · Bar".</li>
+<li>Still relays SOS packets towards the medic.</li>
+</ul></div>
+<div class="card"><span class="tag t-red">Medic</span>
+<ul>
+<li>Always-on venue map: zones, people per zone, anchors online or silent.</li>
+<li>Full list by zone with how long ago each person checked in.</li>
+<li>SOS zone outlined in red; the SOS page shows the zone, then the UWB arrow.</li>
+<li>Venue setup: draw the venue in metres, zones on a 2 m grid, anchors with a 2–15 m range circle.</li>
+<li>Stations panel: which stations are online.</li>
+</ul></div>
+<div class="card"><span class="tag t-grey">Apple Watch</span>
+<ul>
+<li>Hold SOS on the wrist, phone stays in the pocket.</li>
+<li>During an SOS the watch shows "At the Bar".</li>
+<li>Concert visuals and Now Playing as before.</li>
+</ul></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="sos" style="background:#0d0d0f">
+<div class="wrap">
+<h2>SOS: go to the zone, then follow the arrow</h2>
+<p class="lead">The zone gets the medic to the right area in seconds. Ultra Wideband finds the person inside it.</p>
+<div class="flow sosflow">
+<div class="step"><h3>Hold for 3 seconds</h3><p>On the watch or the phone. A 5-second countdown can still cancel it.</p></div>
+<div class="step"><h3>The SOS carries the zone</h3><p>The packet holds the person's latest zone, or "Area not known yet". Never a guessed one. Stations relay it.</p></div>
+<div class="step"><h3>Medic goes to the zone</h3><p>Big zone card: "Go to the Bar. The arrow appears when you're close." The zone is outlined in red on the map.</p></div>
+<div class="step"><h3>UWB arrow, last metres</h3><p>When the phones are in range, the card shrinks to one line and an arrow with the distance takes over.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="boards">
+<div class="wrap split">
+<div>
+<h2>The boards: cheap, offline, always on</h2>
+<p>ESP32 boards with ESP-IDF and NimBLE. Each one knows its zone from flash, shows it on an optional 16x2 LCD, and keeps the venue's check-in table.</p>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))">
+<div class="card"><span class="tag t-green">A1 · Bar</span><p class="mute" style="margin:0">LCD shows "Bar" and "A1 listening…", or "SOS -63dBm 12/s" while it hears an SOS.</p></div>
+<div class="card"><span class="tag t-green">A2 · Floor</span><p class="mute" style="margin:0">Same firmware, zone 3. Copies the Bar's check-ins and passes its own back.</p></div>
+</div>
+</div>
+<div>
+<h3>One check-in is 16 bytes</h3>
+<div class="bytes" aria-label="Check-in record layout">
+<span class="n">ANNA<small>name, 4</small></span>
+<span class="z">4<small>zone, 1</small></span>
+<span class="t">21:04<small>time, 4</small></span>
+<span>SOS id<small>4</small></span>
+<span>hops<small>1</small></span>
+<span>board<small>1</small></span>
+<span>·<small>1</small></span>
+</div>
+<p class="mute" style="margin-top:16px">Every 200 ms a board sends one slot: a zone beacon, then a check-in from its table, in turn. New check-ins go out at least 3 times. A check-in that has hopped 8 times is dropped.</p>
+<h3 style="margin-top:20px">Golden bytes, same in C and Swift</h3>
+<pre>41 4E 4E 41  04  10 0E 00 00  EE FF C0 00  02  01  00
+ANNA         Bar 3600 s       SOS id       hop A1</pre>
+</div>
+</div>
+</section>
+
+<section class="band" id="numbers" style="background:#0d0d0f">
+<div class="wrap">
+<h2>The numbers behind it</h2>
+<div class="nums">
+<div class="num"><b>6 dB · 3 s</b><span>stronger, for how long, before a phone switches zone</span></div>
+<div class="num"><b>200 ms</b><span>between board broadcasts</span></div>
+<div class="num"><b>32</b><span>people per board table, newest time wins</span></div>
+<div class="num"><b>10 s</b><span>check-in refresh during an SOS</span></div>
+<div class="num"><b>15 s</b><span>without a signal before an anchor shows silent</span></div>
+<div class="num"><b>+10</b><span>safety points, at most every 5 minutes</span></div>
+</div>
+<h3 style="margin-top:36px">Automated tests, all passing</h3>
+<div class="bars" id="tests"></div>
+</div>
+</section>
+
+<section class="band" id="why">
+<div class="wrap split">
+<div>
+<h2>Why zones and not exact positions</h2>
+<p>We first tried to compute metres from Bluetooth signal strength: trilateration, fingerprints, a path-loss model and a hot/cold radar. In the real hall, one board read about −65 dBm whether a phone was 1 m or 12 m away, and a crowd of bodies absorbs 2.4 GHz.</p>
+<p>So we kept what works: "closest anchor" is reliable enough to name an area, and UWB is precise enough for the last metres. Everything in between was deleted.</p>
+</div>
+<div>
+<h3>What the branch changed</h3>
+<div class="bars" id="code"></div>
+<p class="mute" style="font-size:14px;margin-top:12px">Lines in files that existed before. 73 new files were added on top, 33 old ones deleted.</p>
+</div>
+</div>
+</section>
+
+<section class="band" id="demo" style="background:#0d0d0f">
+<div class="wrap split">
+<div>
+<h2>Demo script, 4 minutes</h2>
+<p class="lead">Put every phone in airplane mode with Bluetooth on, and say it out loud. Mirror the medic phone to the projector.</p>
+</div>
+<ol class="script">
+<li><b>Map fills.</b> Two people open the app next to the Bar and the Floor boards. The medic map shows them in seconds.</li>
+<li><b>Someone walks.</b> Walk from the Bar to the Floor: the zone switches on the phone and on the medic map.</li>
+<li><b>A station joins.</b> A staff phone picks Pit A. People near it move to Pit A, and the medic sees the station online.</li>
+<li><b>Safety score.</b> Show the points going up when the app is opened.</li>
+<li><b>SOS from the watch.</b> Hold 3 s. The medic sees "ANNA · Bar", walks there, and the UWB arrow takes over.</li>
+</ol>
+</div>
+</section>
+
+<section class="band" id="next">
+<div class="wrap split">
+<div>
+<h2>Limits we know about</h2>
+<ul>
+<li>Works while the app is open. iOS does not let a locked phone scan with live signal strength.</li>
+<li>Station phones place people but don't store or pass on check-ins; only boards do.</li>
+<li>Zone names are fixed in the boards' flash until renaming is built.</li>
+</ul>
+</div>
+<div>
+<h2>Ideas for next</h2>
+<ul>
+<li>Boards beep, blink and show "SOS in Bar" when an SOS starts nearby.</li>
+<li>Staff messages through the mesh: "Exit B closed, use Exit A".</li>
+<li>Crowd warning when a zone is over its limit.</li>
+<li>"Reached ANNA in 1 min 42 s" after each SOS.</li>
+<li>Safety score leaderboard and badges.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<footer class="band"><div class="wrap">Shatter Demo · branch feat/zone-checkins · 13 Dec 2026 · Swift, SwiftUI, CoreBluetooth, NearbyInteraction, WatchConnectivity, ESP32 + NimBLE. Details for developers: <code>docs/zone_checkins_agents.md</code> and <code>docs/zone_checkins_changes.txt</code>.</div></footer>
+
+<script>
+{
+const tests=[["iOS app",541],["Firmware",88],["Apple Watch",37]];
+const code=[["Lines removed",4902,1],["Lines added",1239,0]];
+const bars=(rows,max)=>rows.map(([l,v,d])=>`<div class="bar${d?' del':''}"><span>${l}</span><i><s style="width:${(v/max*100).toFixed(1)}%"></s></i><span style="text-align:end">${v.toLocaleString('en-US')}</span></div>`).join('');
+document.getElementById('tests').innerHTML=bars(tests,541);
+document.getElementById('code').innerHTML=bars(code,4902);
+}
+</script>
+</body>
+</html>

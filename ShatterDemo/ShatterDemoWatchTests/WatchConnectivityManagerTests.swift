@@ -141,6 +141,36 @@ struct WatchConnectivityManagerTests {
         #expect(f.transport.sent.isEmpty)
     }
 
+    @Test("sosStateSync carries the zone name, updates it in place and clears it on cancel")
+    func syncZoneName() {
+        let f = WatchFixture()
+        #expect(f.manager.sosZoneName == nil)
+        f.manager.receive(.sosStateSync(activeID: 7, zoneName: "Bar"))
+        #expect(f.manager.sosState == .active(sosID: 7))
+        #expect(f.manager.sosZoneName == "Bar")
+        f.manager.receive(.sosStateSync(activeID: 7, zoneName: "Stage"))
+        #expect(f.manager.sosState == .active(sosID: 7))
+        #expect(f.manager.sosZoneName == "Stage")
+        f.manager.receive(.sosStateSync(activeID: nil))
+        #expect(f.manager.sosZoneName == nil)
+    }
+
+    @Test("a sync without a zone name hides the zone")
+    func syncWithoutZone() {
+        let f = WatchFixture()
+        f.manager.receive(.sosStateSync(activeID: 7, zoneName: "Bar"))
+        f.manager.receive(.sosStateSync(activeID: 7))
+        #expect(f.manager.sosZoneName == nil)
+    }
+
+    @Test("demoReset clears the zone name")
+    func resetClearsZone() {
+        let f = WatchFixture()
+        f.manager.receive(.sosStateSync(activeID: 7, zoneName: "Bar"))
+        f.manager.receive(.demoReset)
+        #expect(f.manager.sosZoneName == nil)
+    }
+
     @Test("medicNearby sets the flag and plays a notification haptic")
     func medicNearby() {
         let f = WatchFixture()

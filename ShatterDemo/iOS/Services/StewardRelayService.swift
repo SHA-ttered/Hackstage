@@ -21,22 +21,17 @@ final class StewardRelayService: NSObject, StewardRelaying {
     private var name = ""
     private var seen: [UInt32: SOSPacket] = [:]
     private var advertised: SOSPacket?
+    private var stationZone: UInt8?
+    private var advertisedUUIDs: [CBUUID] = []
     private var lastRead: [UUID: Date] = [:]
     private var lastRSSI: [UUID: Int] = [:]
     private var isRunning = false
-    /// Steward mode only: this phone's smoothed view of the SOS beacon, served to the Medic as a listener
-    /// record (`observationsCharacteristic`). The Medic relaying (`startForwarding`) is not a fixed post.
-    private var originTrack = RSSITrack()
-    var onOriginRSSI: ((Int) -> Void)?
-    private var servesObservations = false
     private let logger = Logger(subsystem: "com.shatter.demo", category: "StewardRelay")
 
     func start(zone: UInt8, name: String) {
         self.zone = zone
         self.name = name
         isRunning = true
-        servesObservations = true
-        originTrack = RSSITrack()
         reader.onDiscover = { [weak self] peripheral, service, _, rssi in
             self?.discovered(peripheral, service: service, rssi: rssi)
         }
@@ -55,7 +50,6 @@ final class StewardRelayService: NSObject, StewardRelaying {
         self.zone = zone
         self.name = name
         isRunning = true
-        servesObservations = false
         if peripheralManager == nil {
             peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
         }
@@ -71,15 +65,23 @@ final class StewardRelayService: NSObject, StewardRelaying {
         relay(report.packet, fromService: service, rssi: report.rssi)
     }
 
+    func announceStation(zone: UInt8?) {
+        stationZone = zone.flatMap { ZoneCatalog.standard.zone(id: $0) != nil ? $0 : nil }
+        if stationZone != nil, peripheralManager == nil {
+            peripheralManager = CBPeripheralManager(delegate: self, queue: .main)
+        }
+        refreshAdvertising()
+    }
+
     func stop() {
         isRunning = false
+        stationZone = nil
+        advertisedUUIDs = []
         reader.stop()
         peripheralManager?.stopAdvertising()
         peripheralManager?.removeAllServices()
         relayService = nil
         advertised = nil
-        originTrack = RSSITrack()
-        servesObservations = false
         seen = [:]
         lastRead = [:]
     }
@@ -113,12 +115,6 @@ final class StewardRelayService: NSObject, StewardRelaying {
         return next
     }
 
-    /// The steward's listener record for the Medic: a one-record `ObservationList` (steward kind, id = zone).
-    static func observationsPayload(track: RSSITrack, zone: UInt8, now: Date) -> Data {
-        let record = track.record(kind: .steward, id: zone, now: now)
-        return (try? ObservationList(records: [record]))?.encoded() ?? Data()
-    }
-
     /// Random backoff in `0...maxBackoff` from the given unit value (0...1).
     static func backoff(unit: Double) -> TimeInterval {
         min(max(unit, 0), 1) * maxBackoff
@@ -129,10 +125,6 @@ final class StewardRelayService: NSObject, StewardRelaying {
     private func discovered(_ peripheral: CBPeripheral, service: CBUUID, rssi: Int) {
         let id = peripheral.identifier
         lastRSSI[id] = rssi
-        if servesObservations, service == CBUUID(string: GATTProfile.sosOriginService) {
-            originTrack = originTrack.adding(rssi, at: Date())
-            onOriginRSSI?(rssi)
-        }
         guard isRunning, !reader.isConnecting(peripheral) else { return }
         if let last = lastRead[id], Date().timeIntervalSince(last) < Self.rereadInterval { return }
         lastRead[id] = Date()
@@ -179,11 +171,7 @@ final class StewardRelayService: NSObject, StewardRelaying {
                 type: CBUUID(string: GATTProfile.packetCharacteristic),
                 properties: [.read, .notify], value: nil, permissions: [.readable]
             )
-            let observations = CBMutableCharacteristic(
-                type: CBUUID(string: GATTProfile.observationsCharacteristic),
-                properties: [.read], value: nil, permissions: [.readable]
-            )
-            service.characteristics = servesObservations ? [packet, observations] : [packet]
+            service.characteristics = [packet]
             relayService = service
             manager.add(service)
         }
@@ -192,12 +180,25 @@ final class StewardRelayService: NSObject, StewardRelaying {
         }) as? CBMutableCharacteristic {
             manager.updateValue(packet.encoded(), for: characteristic, onSubscribedCentrals: nil)
         }
-        if !manager.isAdvertising {
-            manager.startAdvertising([
-                CBAdvertisementDataServiceUUIDsKey: [CBUUID(string: GATTProfile.sosRelayService)],
-                CBAdvertisementDataLocalNameKey: name,
-            ])
-        }
+        refreshAdvertising()
+    }
+
+    /// One advert for everything this phone announces: its station area first (so it lands in the main
+    /// advert), then the relay service once it carries an SOS. Restarted only when the set changes.
+    private func refreshAdvertising() {
+        guard let manager = peripheralManager, manager.state == .poweredOn else { return }
+        var uuids: [CBUUID] = []
+        if let stationZone { uuids.append(CBUUID(string: GATTProfile.stationZoneService(stationZone))) }
+        if advertised != nil { uuids.append(CBUUID(string: GATTProfile.sosRelayService)) }
+        guard uuids != advertisedUUIDs || !manager.isAdvertising else { return }
+        manager.stopAdvertising()
+        advertisedUUIDs = uuids
+        guard !uuids.isEmpty else { return }
+        manager.startAdvertising([
+            CBAdvertisementDataServiceUUIDsKey: uuids,
+            CBAdvertisementDataLocalNameKey: name,
+        ])
+        logger.info("Advertising \(uuids.map(\.uuidString).joined(separator: ","), privacy: .public)")
     }
 }
 
@@ -206,19 +207,16 @@ extension StewardRelayService: CBPeripheralManagerDelegate {
         MainActor.assumeIsolated {
             guard peripheral.state == .poweredOn else {
                 relayService = nil
+                advertisedUUIDs = []
                 return
             }
-            if let advertised { advertise(advertised) }
+            if let advertised { advertise(advertised) } else { refreshAdvertising() }
         }
     }
 
     nonisolated func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
         MainActor.assumeIsolated {
-            let wantsObservations = request.characteristic.uuid == CBUUID(string: GATTProfile.observationsCharacteristic)
-            let current = wantsObservations
-                ? Self.observationsPayload(track: originTrack, zone: zone, now: Date())
-                : advertised?.encoded()
-            guard let value = current, request.offset <= value.count else {
+            guard let value = advertised?.encoded(), request.offset <= value.count else {
                 peripheral.respond(to: request, withResult: .attributeNotFound)
                 return
             }

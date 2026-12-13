@@ -20,13 +20,14 @@ final class MockBeacon: SOSBeaconing {
 @MainActor
 final class MockRelay: StewardRelaying {
     var onRelay: ((SOSPacket) -> Void)?
-    var onOriginRSSI: ((Int) -> Void)?
     private(set) var starts: [(zone: UInt8, name: String)] = []
     private(set) var forwardingStarts: [(zone: UInt8, name: String)] = []
     private(set) var forwarded: [PacketReport] = []
     private(set) var stopCount = 0
 
     func start(zone: UInt8, name: String) { starts.append((zone, name)) }
+    private(set) var announcedZones: [UInt8?] = []
+    func announceStation(zone: UInt8?) { announcedZones.append(zone) }
     func startForwarding(zone: UInt8, name: String) { forwardingStarts.append((zone, name)) }
     func forward(_ report: PacketReport) { forwarded.append(report) }
     func stop() { stopCount += 1 }
@@ -35,11 +36,7 @@ final class MockRelay: StewardRelaying {
 @MainActor
 final class MockScanner: MedicScanning {
     var onReport: ((PacketReport) -> Void)?
-    var onRSSI: ((Double) -> Void)?
     var onAttendeeToken: ((Data) -> Void)?
-    var onObservations: (([ObservationRecord]) -> Void)?
-    var onSignalLost: (() -> Void)?
-    var onOriginRSSI: ((Int) -> Void)?
     private(set) var starts: [Bool] = []          // relayOnly flag per start
     private(set) var findCount = 0
     private(set) var findTargets: [UInt32?] = []  // sosID per startFind
@@ -55,67 +52,37 @@ final class MockScanner: MedicScanning {
     func stop() { stopCount += 1 }
 }
 
-/// Simulator scanner: reports the sample SOS (heard directly) as soon as it starts, so the Medic screen,
-/// the location map (fed by `ReplayNodeListener`) and Find can be tried without Bluetooth.
+/// Silent in the app (no fake data); tests call `emit` to play a Beacon.
 @MainActor
-final class ReplayScanner: MedicScanning {
-    var onReport: ((PacketReport) -> Void)?
-    var onRSSI: ((Double) -> Void)?
-    var onAttendeeToken: ((Data) -> Void)?
-    var onObservations: (([ObservationRecord]) -> Void)?
-    var onSignalLost: (() -> Void)?
-    var onOriginRSSI: ((Int) -> Void)?
-
-    func start(relayOnly: Bool) {
-        onReport?(PacketReport(packet: MockRadioData.activePacket, via: .direct, rssi: -78, receivedAt: Date()))
-    }
-
-    func startFind(sosID: UInt32?) {}
-    func sendMedicToken(_ token: Data) {}
-    func stop() {}
-}
-
-/// Records node listener starts and stops; tests push records through `onRecord`.
-@MainActor
-final class MockNodeListener: NodeListening {
-    var onRecord: ((ObservationRecord) -> Void)?
-    private(set) var startCount = 0
+final class MockAnchorScanner: AnchorScanning {
+    var onSighting: ((AnchorSighting) -> Void)?
+    var onCheckIn: ((CheckInRecord) -> Void)?
+    var peripheralIDs: [UInt8: UUID] = [:]
+    private(set) var starts = 0
     private(set) var stopCount = 0
-
-    func start() { startCount += 1 }
-    func stop() { stopCount += 1 }
-}
-
-/// Plays `DemoReplay` while started: the Simulator's stand-in for the ESP32 nodes, and the demo backup.
-@MainActor
-final class ReplayNodeListener: NodeListening {
-    static let defaultVictim = Point2D(x: 9.6, y: 7.8)
-
-    var onRecord: ((ObservationRecord) -> Void)?
-    private let replay: DemoReplay
-    private var timer: Timer?
-    private var startedAt = Date()
-
-    init(replay: DemoReplay = DemoReplay(venue: .active, victim: ReplayNodeListener.defaultVictim)) {
-        self.replay = replay
-    }
+    private(set) var isRunning = false
 
     func start() {
-        stop()
-        startedAt = Date()
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / DemoReplay.ticksPerSecond, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
+        starts += 1
+        isRunning = true
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        stopCount += 1
+        isRunning = false
     }
 
-    private func tick() {
-        replay.records(at: Date().timeIntervalSince(startedAt)).forEach { onRecord?($0) }
-    }
+    func emit(_ sighting: AnchorSighting) { onSighting?(sighting) }
+    func emit(checkIn record: CheckInRecord) { onCheckIn?(record) }
+    func peripheralID(forAnchor anchorID: UInt8) -> UUID? { peripheralIDs[anchorID] }
+}
+
+/// Silent in the app; tests read what would have been written.
+@MainActor
+final class MockCheckInPusher: CheckInPushing {
+    private(set) var pushes: [(record: CheckInRecord, peripheral: UUID)] = []
+
+    func push(_ record: CheckInRecord, toPeripheral id: UUID) { pushes.append((record, id)) }
 }
 
 @MainActor
@@ -192,7 +159,7 @@ enum MockRadioData {
         AppCoordinator(
             beacon: MockBeacon(), relay: MockRelay(), scanner: MockScanner(),
             uwb: MockUWB(), watch: MockWatchSync(), notifier: MockNotifier(),
-            nodes: MockNodeListener(), defaults: defaults
+            anchorScanner: MockAnchorScanner(), checkInPusher: MockCheckInPusher(), defaults: defaults
         )
     }
 }

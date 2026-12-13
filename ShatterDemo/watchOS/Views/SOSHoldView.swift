@@ -6,6 +6,7 @@ struct SOSHoldView: View {
     static let sosRed = Color(hex: "#D9301F")
 
     let state: SOSState
+    var zoneName: String?
     let medicIsNearby: Bool
     let showCancelledBanner: Bool
     let onEvent: (SOSFlow.Event) -> Void
@@ -191,6 +192,12 @@ struct SOSHoldView: View {
                     .font(.headline)
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
+                if let caption = SOSPresentation.zoneCaption(zoneName: zoneName) {
+                    Text(caption)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                }
                 Text(medicIsNearby ? "Open your phone so they can find you" : "Keep your phone with you")
                     .font(.caption2)
                     .foregroundStyle(.secondary)

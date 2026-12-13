@@ -42,3 +42,23 @@ bool shatter_adv_find_uuid128(const uint8_t *adv, size_t len, const uint8_t uuid
     }
     return false;
 }
+
+bool shatter_adv_find_mfr(const uint8_t *adv, size_t len, const uint8_t **mfr, size_t *mfr_len) {
+    if (adv == NULL || mfr == NULL || mfr_len == NULL) {
+        return false;
+    }
+    size_t pos = 0;
+    while (pos < len) {
+        size_t ad_len = adv[pos];
+        if (ad_len == 0 || ad_len > len - pos - 1) {
+            return false;
+        }
+        if (adv[pos + 1] == 0xFF) {
+            *mfr = &adv[pos + 2];
+            *mfr_len = ad_len - 1;
+            return true;
+        }
+        pos += ad_len + 1;
+    }
+    return false;
+}

@@ -1,0 +1,176 @@
+SHATTER DEMO - ALL CHANGES ON BRANCH feat/zone-checkins
+Date: 2026-12-13
+Base: fix/uwb-ui (main at 0ca212f, "16x2 LCD on anchor A1")
+Size: 78 files changed, 73 new files, 33 deleted (+1239 / -4902 lines in changed files)
+Tests: iOS 541 passing, watch 37 passing, firmware 88 passing
+
+======================================================================
+1. THE BIG CHANGE: ZONES INSTEAD OF POSITIONS
+======================================================================
+
+Before: the app tried to compute an x/y position from Bluetooth signal
+strength (trilateration, fingerprints, path-loss model) and showed a
+hot/cold radar to the medic.
+
+Why it changed: in the hackathon hall the signal strength stayed about
+-65 dBm from 1 m to 12 m. Metre-level positioning did not work, and a
+crowd absorbs 2.4 GHz.
+
+Now: the venue is split into zones (Pit A, Pit B, Floor, Bar, Exit).
+Each ESP32 board and each Station phone marks one zone. A person is in
+the zone of the closest anchor. UWB does the last metres.
+
+Removed (app):
+  - Trilateration, TrilaterationSolver, Fingerprint, PathLossModel,
+    Proximity, LocationPresentation, ListenerStatus, RSSITestPlan,
+    RSSILog, RSSITrack, RecordThrottle, ObservationStore, VenueConfig,
+    DemoReplay
+  - NodeListenerService, RSSIRecorder
+  - Views: RadarView, LocationMapView, RSSITestView, ListenersPanel,
+    StewardView
+  - 13 test files for the removed code
+
+======================================================================
+2. ESP32 FIRMWARE (firmware/shatter-node)
+======================================================================
+
+Zone in flash
+  - Each anchor board has its zone compiled in (NODE_ZONE_ID).
+      A1 (env "anchor")  = Bar   (zone 4), with the 16x2 LCD
+      A2 (env "anchor2") = Floor (zone 3)
+  - New zone catalog in C (shatter_zone.c): Pit A 1, Pit B 2, Floor 3,
+    Bar 4, Exit 5. Matches the app's ZoneCatalog.
+  - Boot log prints "zone=4 (Bar)".
+  - LCD top line = zone name. Bottom line = "A1  listening..." or,
+    during an SOS, "SOS  -63dBm 12/s".
+
+Zone beacon
+  - New ZoneFrame in the scan response:
+    [FF FF][5A][01][kind][anchorID][zoneID][seq][16-byte body]
+  - kind 1 = Beacon ("I am anchor 1, zone Bar"), sent every 200 ms slot.
+  - Drones and boards without a zone never send it.
+
+Check-in sharing (mesh)
+  - New 16-byte CheckInRecord: name (4 letters), zone, time, SOS id,
+    hop count, anchor id.
+  - Each board keeps a table of 32 check-ins. Newest time wins.
+  - Phones write their check-in over GATT (service 6E5A0004, inbox
+    6E5A0105). The advert is now connectable.
+  - Boards broadcast every new record at least 3 times, then all
+    records in turn (ZoneFrame kind 2 = CheckIn).
+  - Boards listen to each other and copy newer records (hop + 1, dropped
+    at 8 hops). A check-in written at the Bar reaches the Floor board.
+  - While an SOS is heard, the old 0x53 SOS observation record is still
+    sent, so the Python RSSI tools keep working.
+
+New firmware files: shatter_zone, shatter_zone_frame, shatter_checkin,
+shatter_checkin_table (headers + sources), tests test_zone_catalog,
+test_zone_frame, test_checkin. Changed: shatter_adv, shatter_lcd_text,
+node_ble, node_main, node_config, platformio.ini, sdkconfig files,
+golden_vectors.md.
+
+======================================================================
+3. iPHONE APP - ATTENDEE
+======================================================================
+
+  - Name on first open: 4 uppercase letters (e.g. ANNA). Used as the id.
+  - Zone line under the SOS button: "You're at the Bar".
+    Before any anchor is heard: "Finding your area...".
+  - The zone comes from the closest anchor. Switching needs the new
+    anchor to be 6 dB stronger for 3 seconds (no flicker at borders).
+  - The phone sends its check-in to the nearest board when the zone
+    changes, when the app opens, every 30 s while open, and every 10 s
+    during an SOS.
+  - Friends sheet: everyone grouped by zone, with "2 min ago".
+  - An SOS now carries the person's real zone (or "unknown"), never a
+    made-up default. The medic sees "SOS sent - Bar".
+  - Safety score: "Safety score - 120" with a green shield.
+    +10 points when the app shares a fresh location (a board or station
+    was heard), at most once every 5 minutes. Hidden during an SOS.
+    Saved on the phone, cleared by Demo Reset.
+  - Removed: "Pretend I'm at..." and all fake Simulator data.
+
+======================================================================
+4. iPHONE APP - STATION (was "Steward")
+======================================================================
+
+  - The Steward role is now called Station in the app.
+  - On first open (and in the ... menu > Change area) the station picks
+    its area, e.g. Pit A.
+  - NEW: the station phone broadcasts its area over Bluetooth
+    (service UUID 6E5A02zz, zz = zone). Attendees near it use it as an
+    anchor, and the medic sees it online.
+  - Shows SOS alerts in plain words: "SOS - ANNA - Bar".
+  - Still relays SOS packets to the medic as before.
+  - No signal, hop or Bluetooth text on screen.
+
+======================================================================
+5. iPHONE APP - MEDIC
+======================================================================
+
+  - SOS page: zone first, then UWB.
+      Far away: big zone card + "Go to the Bar. The arrow appears when
+      you're close."
+      Close (UWB ranging): the zone card shrinks to one line and the
+      UWB compass arrow takes over.
+  - Radar removed.
+  - Home screen, always on (no SOS needed):
+      * "3 people in 2 areas"
+      * Venue map: zones with name and count ("Bar - 3"), name chips,
+        anchors A1/A2 (boards) and S (station phones), green dot =
+        online, grey ring = silent for more than 15 s
+      * "Anchors: A1 online - A2 silent"
+      * Everyone listed by zone with how long ago
+      * During an SOS: red outline + "SOS" on that zone
+  - Stations panel (... menu): each station online or silent.
+  - Venue setup (... menu, medic only), 3 steps:
+      1. Size in metres (4 to 200 m per side)
+      2. Zones: draw rectangles on a 2 m grid and name them
+      3. Anchors: place boards (ids 1-3) with a range circle of 2-15 m
+         (default 6 m) to check the venue is covered
+    Saved on the phone. The map is a planning aid; boards keep their
+    zone from flash.
+  - "Who's where" menu item removed (the home screen replaces it).
+
+======================================================================
+6. APPLE WATCH
+======================================================================
+
+  - During an active SOS the watch shows "At the Bar" under the
+    headline (the zone comes from the phone).
+  - Nothing else changed: hold timing, countdown and paging are as before.
+
+======================================================================
+7. DOCS AND NOTES
+======================================================================
+
+  - docs/zone_checkin_ui_plan.md     UI plan and decisions
+  - docs/zone_checkin_radio_plan.md  radio plan, wire format, phases
+  - docs/zone_checkins_agents.md     handoff for AI agents
+  - docs/zone_checkins_features.html feature overview for slides
+  - AGENTS.md                        updated rules and lessons
+
+======================================================================
+8. BUGS FIXED ALONG THE WAY
+======================================================================
+
+  - Every SOS said "Pit B": the app used a fixed default zone. Now it
+    uses the real zone or "Area not known yet".
+  - Test host crashed ("ShatterDemo quit unexpectedly"): smoke tests
+    rendered views with dialogs. Tests now render the plain content
+    views.
+  - Station picked "Pit A" but nobody heard it: the area was only
+    saved, never broadcast. Fixed with the station advert.
+
+======================================================================
+9. NOT DONE YET
+======================================================================
+
+  - Station phones do not store or pass on check-ins (only boards do).
+  - Attendee phones do not relay check-ins.
+  - Zone names cannot be renamed without reflashing.
+  - Works only while the app is open (iOS limits for locked phones).
+
+Ideas for later: boards beep and blink on an SOS, staff messages
+through the mesh, crowd warning per zone, "reached in 1 min 42 s"
+response time, safety score leaderboard.

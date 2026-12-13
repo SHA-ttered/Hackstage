@@ -2,14 +2,22 @@
 #define NODE_CONFIG_H
 
 #include "shatter_record.h"
+#include "shatter_zone.h"
 
-/* Build-time identity. Set per environment in platformio.ini (-DNODE_KIND=2 -DNODE_ID=1 ...).
- * NODE_ID and DRONE_WAYPOINT_COUNT MUST match VenueConfig.demoRoom in the Swift app. */
+/* Build-time identity. Set per environment in platformio.ini (-DNODE_KIND=2 -DNODE_ID=1 -DNODE_ZONE_ID=4 ...).
+ * NODE_ID is the board id (A1, A2...); NODE_ZONE_ID is its zone from the catalog in shatter_zone.h
+ * (the same ids as the Swift app's ZoneCatalog): 1 Pit A, 2 Pit B, 3 Floor, 4 Bar, 5 Exit; 0 = no zone. */
 #ifndef NODE_KIND
 #error "NODE_KIND must be defined: 2 = anchor, 3 = drone"
 #endif
 #ifndef NODE_ID
-#error "NODE_ID must be defined (1..255, matches VenueConfig anchor id)"
+#error "NODE_ID must be defined (1..255, the board id: A1 = 1)"
+#endif
+#ifndef NODE_ZONE_ID
+#define NODE_ZONE_ID 0
+#endif
+#if NODE_ZONE_ID > 5
+#error "NODE_ZONE_ID must be 0 (no zone) or a catalog zone 1..5 (see shatter_zone.h)"
 #endif
 #ifndef DRONE_WAYPOINT_COUNT
 #define DRONE_WAYPOINT_COUNT 0

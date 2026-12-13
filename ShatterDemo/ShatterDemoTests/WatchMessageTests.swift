@@ -12,6 +12,8 @@ struct WatchMessageTests {
         .sosCancelled(sosID: 42),
         .sosStateSync(activeID: 7),
         .sosStateSync(activeID: nil),
+        .sosStateSync(activeID: 7, zoneName: "Bar"),
+        .sosStateSync(activeID: 7, zoneName: "Café 🎵"),
         .medicNearby(sosID: 9),
         .niTokenFromMedic(Data([1, 2, 3, 4])),
         .niTokenFromWatch(Data()),
@@ -43,5 +45,19 @@ struct WatchMessageTests {
         #expect(throws: (any Error).self) {
             try WatchMessageCodec.decode(data)
         }
+    }
+
+    @Test("a sosStateSync from an older phone, without a zone name, still decodes with a nil zone")
+    func missingZoneDecodes() throws {
+        let old = Data(#"{"sosStateSync":{"activeID":7}}"#.utf8)
+        #expect(try WatchMessageCodec.decode(old) == .sosStateSync(activeID: 7, zoneName: nil))
+    }
+
+    @Test("the zone name travels in the encoded message")
+    func zoneNameEncoded() throws {
+        let data = try WatchMessageCodec.encode(.sosStateSync(activeID: 7, zoneName: "Bar"))
+        #expect(String(decoding: data, as: UTF8.self).contains("Bar"))
+        #expect(try WatchMessageCodec.encode(.sosStateSync(activeID: 7, zoneName: "Bar"))
+            != WatchMessageCodec.encode(.sosStateSync(activeID: 7)))
     }
 }

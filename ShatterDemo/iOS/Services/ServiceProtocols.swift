@@ -18,9 +18,10 @@ protocol SOSBeaconing: AnyObject {
 @MainActor
 protocol StewardRelaying: AnyObject {
     var onRelay: ((SOSPacket) -> Void)? { get set }
-    /// Every attendee (origin) advert this steward hears, raw, for the RSSI test log.
-    var onOriginRSSI: ((Int) -> Void)? { get set }
     func start(zone: UInt8, name: String)
+    /// Station phones: advertise the area (`GATTProfile.stationZoneService`) so attendees use this phone as an
+    /// anchor and the Medic sees it online. Nil stops announcing.
+    func announceStation(zone: UInt8?)
     /// Medic mode: advertises as a relay but does no scanning of its own; packets come in through `forward(_:)`.
     func startForwarding(zone: UInt8, name: String)
     /// Relays a packet the Medic scanner read, with the same rules as a Steward's own reads.
@@ -28,33 +29,38 @@ protocol StewardRelaying: AnyObject {
     func stop()
 }
 
-/// Medic scanner, radar and token swap (`MedicScannerService`, CBCentralManager).
+/// Medic scanner and token swap (`MedicScannerService`, CBCentralManager).
 @MainActor
 protocol MedicScanning: AnyObject {
     var onReport: ((PacketReport) -> Void)? { get set }
-    var onRSSI: ((Double) -> Void)? { get set }
     var onAttendeeToken: ((Data) -> Void)? { get set }
-    /// Listener records served by steward phones (read from their relay service).
-    var onObservations: (([ObservationRecord]) -> Void)? { get set }
-    /// Find mode: the followed beacon hasn't been heard for a while (out of range), so the last
-    /// RSSI no longer means anything.
-    var onSignalLost: (() -> Void)? { get set }
-    /// Every attendee (origin) advert heard, raw, in any mode, for the RSSI test log.
-    var onOriginRSSI: ((Int) -> Void)? { get set }
     func start(relayOnly: Bool)
-    /// Enters Find mode. With an `sosID`, only that SOS's beacon drives the radar and the token swap;
+    /// Enters Find mode. With an `sosID`, only that SOS's beacon drives the token swap;
     /// nil follows any SOS beacon (the original behaviour).
     func startFind(sosID: UInt32?)
     func sendMedicToken(_ token: Data)
     func stop()
 }
 
-/// ESP32 positioning nodes (`NodeListenerService`, CBCentralManager): each node's latest observation record.
+/// ESP32 anchor Beacons (`AnchorScannerService`, CBCentralManager): which zone anchor is heard, how strongly.
+/// Runs only while the app is in the foreground (a locked phone can't measure anchors).
 @MainActor
-protocol NodeListening: AnyObject {
-    var onRecord: ((ObservationRecord) -> Void)? { get set }
+protocol AnchorScanning: AnyObject {
+    /// One decoded, throttled Beacon (about 2 per anchor per second at most).
+    var onSighting: ((AnchorSighting) -> Void)? { get set }
+    /// A CheckIn frame from the ESP32 mesh that is newer than the last one seen for that name.
+    var onCheckIn: ((CheckInRecord) -> Void)? { get set }
+    /// The Bluetooth identifier of the board last heard as `anchorID` (what `CheckInPushing` connects to).
+    func peripheralID(forAnchor anchorID: UInt8) -> UUID?
     func start()
     func stop()
+}
+
+/// Writes the own check-in to an ESP32's `checkInInbox` (`CheckInPusher`): connect, write with response,
+/// disconnect. Failures are quiet; the next trigger retries.
+@MainActor
+protocol CheckInPushing: AnyObject {
+    func push(_ record: CheckInRecord, toPeripheral id: UUID)
 }
 
 /// UWB ranging (`UWBFinderService`, NISession).

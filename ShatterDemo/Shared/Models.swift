@@ -5,7 +5,15 @@ enum AppRole: String, CaseIterable, Codable, Identifiable, Sendable {
     case attendee, steward, medic
 
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    /// What the person sees. The case stays `steward` (the radio relay and its anchor role keep that name);
+    /// the screen is called "Station".
+    var title: String {
+        switch self {
+        case .attendee: "Attendee"
+        case .steward: "Station"
+        case .medic: "Medic"
+        }
+    }
 }
 
 /// SOS flow state shared by the watch and the iPhone (see `SOSFlow`).

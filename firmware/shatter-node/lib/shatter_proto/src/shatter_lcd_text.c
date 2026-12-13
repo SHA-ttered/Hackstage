@@ -3,8 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define FULL_BLOCK '\xff'
-
 unsigned shatter_lcd_bar_cells(int rssi) {
     if (rssi <= SHATTER_LCD_BAR_MIN_DBM) {
         return 0;
@@ -27,23 +25,21 @@ static void pad(char line[SHATTER_LCD_COLS + 1], const char *text) {
     line[SHATTER_LCD_COLS] = '\0';
 }
 
-void shatter_lcd_text(uint8_t id, bool has_target, int8_t rssi, unsigned packets_per_s,
+void shatter_lcd_text(uint8_t id, const char *zone_name, bool has_target, int8_t rssi, unsigned packets_per_s,
                       char top[SHATTER_LCD_COLS + 1], char bottom[SHATTER_LCD_COLS + 1]) {
     char buf[SHATTER_LCD_COLS * 2];
-    if (!has_target) {
-        snprintf(buf, sizeof buf, "A%u  no SOS", (unsigned)id);
+    if (zone_name != NULL) {
+        pad(top, zone_name);
+    } else {
+        snprintf(buf, sizeof buf, "A%u  no zone", (unsigned)id);
         pad(top, buf);
-        pad(bottom, "listening...");
+    }
+    if (!has_target) {
+        snprintf(buf, sizeof buf, "A%u  listening...", (unsigned)id);
+        pad(bottom, buf);
         return;
     }
-    snprintf(buf, sizeof buf, "A%u SOS  %d dBm", (unsigned)id, (int)rssi);
-    pad(top, buf);
-    unsigned cells = shatter_lcd_bar_cells(rssi);
     unsigned rate = packets_per_s > SHATTER_LCD_MAX_RATE ? SHATTER_LCD_MAX_RATE : packets_per_s;
-    char bar[SHATTER_LCD_BAR_CELLS + 1];
-    memset(bar, ' ', SHATTER_LCD_BAR_CELLS);
-    memset(bar, FULL_BLOCK, cells);
-    bar[SHATTER_LCD_BAR_CELLS] = '\0';
-    snprintf(buf, sizeof buf, "%s  %2u/s", bar, rate);
+    snprintf(buf, sizeof buf, "SOS %4ddBm %2u/s", (int)rssi, rate);
     pad(bottom, buf);
 }

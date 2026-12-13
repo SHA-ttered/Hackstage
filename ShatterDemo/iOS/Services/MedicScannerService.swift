@@ -15,23 +15,15 @@ final class MedicScannerService: NSObject, MedicScanning {
     static let rereadInterval: TimeInterval = 2
 
     var onReport: ((PacketReport) -> Void)?
-    var onRSSI: ((Double) -> Void)?
     var onAttendeeToken: ((Data) -> Void)?
-    var onObservations: (([ObservationRecord]) -> Void)?
-    var onSignalLost: (() -> Void)?
-    var onOriginRSSI: ((Int) -> Void)?
 
-    /// Find mode: with no advertisement from the followed beacon for this long, the radar is reset
-    /// instead of staying on its last level (a locked phone advertises slowly, so not too short).
-    static let signalTimeout: TimeInterval = 6
-
-    private var signalWatchdog: Task<Void, Never>?
     private let logger = Logger(subsystem: "com.shatter.demo", category: "UWB")
     private let reader = BLEPacketReader()
     private var relayOnly = true
     private var isFinding = false
     private var medicToken: Data?
-    private var radarFilter = RSSIFilter()
+    /// Smoothed RSSI of the followed beacon, for the token-swap range check.
+    private var swapRSSI = RSSIFilter()
     /// The swap is done only once the attendee's token was read AND the attendee accepted ours;
     /// until then it is retried every `swapRetryInterval`.
     private var attendeeTokenDelivered = false
@@ -68,10 +60,9 @@ final class MedicScannerService: NSObject, MedicScanning {
 
     func startFind(sosID: UInt32?) {
         isFinding = true
-        signalWatchdog?.cancel()
         findTarget = sosID
         resetSwap()
-        radarFilter = RSSIFilter()
+        swapRSSI = RSSIFilter()
         rescan()
     }
 
@@ -81,8 +72,6 @@ final class MedicScannerService: NSObject, MedicScanning {
 
     func stop() {
         reader.stop()
-        signalWatchdog?.cancel()
-        signalWatchdog = nil
         isFinding = false
         findTarget = nil
         resetSwap()
@@ -115,25 +104,19 @@ final class MedicScannerService: NSObject, MedicScanning {
         return PacketReport(packet: packet, via: path, rssi: rssi, receivedAt: date)
     }
 
-    /// What to read from an advertiser: relays (steward posts) also serve their own listener record.
+    /// What to read from an advertiser: the packet, plus the UWB token when refreshing the followed SOS phone.
     /// `refreshingToken`: the followed SOS phone after the swap, whose UWB token is read again in case it changed.
     static func readCharacteristics(for service: CBUUID, refreshingToken: Bool = false) -> [CBUUID] {
         let packet = CBUUID(string: GATTProfile.packetCharacteristic)
         if service == CBUUID(string: GATTProfile.sosOriginService) {
             return refreshingToken ? [packet, CBUUID(string: GATTProfile.niTokenCharacteristic)] : [packet]
         }
-        guard service == CBUUID(string: GATTProfile.sosRelayService) else { return [packet] }
-        return [packet, CBUUID(string: GATTProfile.observationsCharacteristic)]
+        return [packet]
     }
 
     /// Whether a token read from the SOS phone should (re)start UWB: not empty and not the one already used.
     static func isNewAttendeeToken(_ value: Data, delivered: Data?) -> Bool {
         !value.isEmpty && value != delivered
-    }
-
-    /// A steward's `ObservationList`, or nil when it does not decode.
-    static func records(fromObservations data: Data) -> [ObservationRecord]? {
-        try? ObservationList.decode(data).records
     }
 
     /// Whether an origin advertiser drives the radar and token swap in Find mode: always when no SOS is
@@ -164,17 +147,6 @@ final class MedicScannerService: NSObject, MedicScanning {
         lastSwapAttempt = nil
     }
 
-    /// Restarted by every radar sample; fires once the followed beacon has been silent for `signalTimeout`.
-    private func restartSignalWatchdog() {
-        signalWatchdog?.cancel()
-        signalWatchdog = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.signalTimeout))
-            guard !Task.isCancelled, let self, self.isFinding else { return }
-            self.radarFilter = RSSIFilter()
-            self.onSignalLost?()
-        }
-    }
-
     private func rescan() {
         reader.scan(for: Self.scanServices(relayOnly: relayOnly, finding: isFinding))
     }
@@ -184,12 +156,9 @@ final class MedicScannerService: NSObject, MedicScanning {
         lastRSSI[id] = rssi
         names[id] = name
         let isOrigin = service == CBUUID(string: GATTProfile.sosOriginService)
-        if isOrigin { onOriginRSSI?(rssi) }
         if isFinding && isOrigin && Self.followsInFind(knownSOSID: originSOSIDs[id], target: findTarget) {
-            radarFilter = radarFilter.adding(Double(rssi))
-            onRSSI?(Double(rssi))
-            restartSignalWatchdog()
-            if !tokensSwapped, let medicToken, Self.shouldSwapTokens(smoothedRSSI: radarFilter.value),
+            swapRSSI = swapRSSI.adding(Double(rssi))
+            if !tokensSwapped, let medicToken, Self.shouldSwapTokens(smoothedRSSI: swapRSSI.value),
                Self.canRetrySwap(lastAttempt: lastSwapAttempt, now: Date()),
                !reader.isConnecting(peripheral) {
                 lastSwapAttempt = Date()
@@ -216,10 +185,6 @@ final class MedicScannerService: NSObject, MedicScanning {
     }
 
     private func read(_ value: Data, characteristic: CBUUID, from peripheral: CBPeripheral, service: CBUUID) {
-        if characteristic == CBUUID(string: GATTProfile.observationsCharacteristic) {
-            if let records = Self.records(fromObservations: value) { onObservations?(records) }
-            return
-        }
         if characteristic == CBUUID(string: GATTProfile.niTokenCharacteristic) {
             // Start UWB once per token: a retry or a refresh read of the same token must not restart ranging,
             // but a new token (iOS reset UWB on the SOS phone during a long SOS) must.

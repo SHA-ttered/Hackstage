@@ -2,7 +2,7 @@ import SwiftUI
 import CoreBluetooth
 
 /// App shell. Which shell depends on the build (`AppEdition`, set by `SHATTER_APP`):
-/// - demo: one tab per role, with the zone and demo menus (the hackathon build);
+/// - demo: one tab per role (Attendee, Station, Medic), with the demo menus (Change name, Change area, ...);
 /// - medic: the Medic app alone (SOS list, then one page per SOS), with a small operator menu;
 /// - user: the attendee SOS screen alone, no menus and no technical status.
 /// The full-screen SOS layer sits above the Attendee screen in every build that has one.
@@ -12,8 +12,10 @@ struct RootView: View {
     @ObservedObject var bridge: PresentationBridgeService
     var edition: AppEdition = .current
     @State private var showingShowControls = false
-    @State private var showingRSSITest = false
-    @State private var showingListeners = false
+    @State private var showingStations = false
+    @State private var showingVenueSetup = false
+    @State private var showingAreaPicker = false
+    @State private var showingNameChange = false
     @State private var deckURL = PresentationBridgeService.defaultURL
     @State private var sosButtonFrame: CGRect = .zero
 
@@ -28,36 +30,53 @@ struct RootView: View {
                         medicIsNearby: coordinator.medicIsNearby,
                         medicDistance: coordinator.uwbReading?.distance,
                         isRangingWithMedic: coordinator.uwbReading != nil,
+                        sosLine: coordinator.ownLocation.sosLine,
                         onEvent: coordinator.handle,
                         onMedicNearbyTapped: coordinator.attendeeOpenedFromNotification
                     )
                 }
             }
-            .sheet(isPresented: $showingRSSITest) {
-                RSSITestView(
-                    recorder: coordinator.rssiRecorder, receiverName: coordinator.rssiReceiverName,
-                    runsPlan: coordinator.role == .medic
-                )
-            }
             .sheet(isPresented: $showingShowControls) {
                 ShowControlsSheet(engine: engine, bridge: bridge, deckURL: $deckURL)
                     .environmentObject(coordinator)
             }
-            .sheet(isPresented: $showingListeners) {
-                NavigationStack {
+            .sheet(isPresented: $showingStations) {
+                medicSheet(title: "Stations", isPresented: $showingStations) {
                     ScrollView {
-                        ListenersPanel(heard: coordinator.heardRecords, venue: coordinator.venue)
-                            .padding()
-                    }
-                    .navigationTitle("Listeners")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showingListeners = false }
-                        }
+                        StationsPanel(
+                            heartbeats: coordinator.stationHeartbeats,
+                            expectedZoneIDs: coordinator.displayLayout.anchors.map(\.zoneID),
+                            store: coordinator.checkIns
+                        )
+                        .padding()
                     }
                 }
-                .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showingVenueSetup) {
+                VenueSetupView(
+                    editor: VenueEditor(layout: coordinator.displayLayout),
+                    onSave: { layout in
+                        coordinator.setVenueLayout(layout)
+                        showingVenueSetup = false
+                    },
+                    onCancel: { showingVenueSetup = false }
+                )
+                .presentationDetents([.large])
+            }
+            .sheet(isPresented: $showingAreaPicker) {
+                medicSheet(title: "Change area", isPresented: $showingAreaPicker) {
+                    StationAreaPicker { zoneID in
+                        coordinator.setStationZone(zoneID)
+                        showingAreaPicker = false
+                    }
+                }
+            }
+            .sheet(isPresented: $showingNameChange) {
+                NameEntryView(initial: coordinator.userName?.letters ?? "") { name in
+                    coordinator.set(userName: name)
+                    showingNameChange = false
+                }
+                .presentationDetents([.medium])
             }
             .preferredColorScheme(.dark)
     }
@@ -71,7 +90,7 @@ struct RootView: View {
                     NavigationStack {
                         roleScreen(role)
                             .navigationTitle(role.screenTitle)
-                            .navigationBarTitleDisplayMode(role == .attendee ? .inline : .large)
+                            .navigationBarTitleDisplayMode(role == .medic ? .large : .inline)
                             .toolbar { toolbar(for: role) }
                     }
                     .tabItem { Label(role.title, systemImage: role.tabSymbol) }
@@ -103,28 +122,15 @@ struct RootView: View {
 
     @ViewBuilder
     private func roleScreen(_ role: AppRole) -> some View {
-        let pills = StatusPill.pills(
-            bluetoothOn: CBManager.authorization != .denied,
-            watchReachable: coordinator.watch.isReachable,
-            uwbSupported: coordinator.uwb.isSupported
-        )
+        // Attendees and Stations see no technical status; the Medic shows its own bottom line.
         VStack(alignment: .leading, spacing: 8) {
-            // Steward only: attendees see no technical status, and the Medic shows its own bottom line.
-            if role == .steward {
-                StatusPillRow(pills: pills)
-                    .padding(.horizontal)
-            }
             switch role {
             case .attendee:
                 AttendeeView(engine: engine, bridge: bridge)
             case .steward:
-                StewardView(
-                    packets: coordinator.relayedPackets,
-                    zoneName: VenueMap.zone(coordinator.zoneID)?.name ?? "?"
-                )
-                .padding(.horizontal)
+                StationView()
             case .medic:
-                MedicView(statusPills: pills.filter { !$0.label.contains("Watch") })
+                MedicView(statusPills: medicPills)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -132,40 +138,48 @@ struct RootView: View {
 
     @ToolbarContentBuilder
     private func toolbar(for role: AppRole) -> some ToolbarContent {
-        if role != .medic {
-            ToolbarItem(placement: .topBarLeading) { zoneMenu }
-        }
         ToolbarItem(placement: .topBarTrailing) { demoMenu(for: role) }
     }
 
-    private var zoneMenu: some View {
-        Menu {
-            Picker("Zone", selection: Binding(get: { coordinator.zoneID }, set: { coordinator.select(zone: $0) })) {
-                ForEach(VenueMap.zones) { Text($0.name).tag($0.id) }
-            }
-        } label: {
-            Label(VenueMap.zone(coordinator.zoneID)?.name ?? "Zone", systemImage: "mappin.and.ellipse")
-                .labelStyle(.titleAndIcon)
+    private func medicSheet<Content: View>(
+        title: String, isPresented: Binding<Bool>, @ViewBuilder content: () -> Content
+    ) -> some View {
+        NavigationStack {
+            content()
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { isPresented.wrappedValue = false }
+                    }
+                }
         }
-        .accessibilityLabel("Zone")
-        .accessibilityValue(VenueMap.zone(coordinator.zoneID)?.name ?? "")
+        .presentationDetents([.medium, .large])
     }
 
     private func demoMenu(for role: AppRole) -> some View {
         Menu {
             if role == .attendee {
+                Button { showingNameChange = true } label: {
+                    Label("Change name", systemImage: "person.text.rectangle")
+                }
                 Button { showingShowControls = true } label: {
                     Label("Show controls", systemImage: "music.note.list")
                 }
             }
-            if role == .medic {
-                Button { showingListeners = true } label: {
-                    Label("Listeners", systemImage: "dot.radiowaves.left.and.right")
+            if role == .steward {
+                Button { showingAreaPicker = true } label: {
+                    Label("Change area", systemImage: "mappin.and.ellipse")
                 }
             }
-            if role != .attendee {
-                Button { showingRSSITest = true } label: {
-                    Label("RSSI test", systemImage: "antenna.radiowaves.left.and.right")
+            if role == .medic {
+                Button { showingStations = true } label: {
+                    Label("Stations", systemImage: "dot.radiowaves.left.and.right")
+                }
+                if VenueSetupAccess.canEdit(role: role, edition: edition) {
+                    Button { showingVenueSetup = true } label: {
+                        Label("Venue setup", systemImage: "square.grid.3x3")
+                    }
                 }
             }
             Divider()
@@ -183,11 +197,11 @@ struct RootView: View {
 }
 
 private extension AppRole {
-    /// Navigation title: the Medic screen is the list of emergencies; the Attendee screen has its own heading.
+    /// Navigation title: the Medic screen is the list of emergencies; the Attendee and Station screens have their own heading.
     var screenTitle: String {
         switch self {
         case .attendee: ""
-        case .steward: title
+        case .steward: ""
         case .medic: "Emergencies"
         }
     }
@@ -195,7 +209,7 @@ private extension AppRole {
     var tabSymbol: String {
         switch self {
         case .attendee: "person.fill"
-        case .steward: "antenna.radiowaves.left.and.right"
+        case .steward: "mappin.circle.fill"
         case .medic: "cross.case.fill"
         }
     }
